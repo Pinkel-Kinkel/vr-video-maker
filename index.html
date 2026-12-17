@@ -59,7 +59,9 @@ small{opacity:.7}
 #v360-hint.fade{opacity:0}
 #aibox{grid-column:1/-1;display:grid;gap:10px}
 #aibox input[type=password],#aibox input[type=text]{font:16px "Instrument Sans",sans-serif;min-height:44px;border-radius:10px;padding:6px 10px;background:var(--bg);color:var(--ink);border:1px solid #8884;width:100%}
-#aibox .chk{display:flex;gap:8px;align-items:center;font-weight:400}
+#aibox .chk,#hsbox .chk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+#hsbox .chk span{flex-basis:100%;font-weight:400}
+#hsbox .chk input{width:22px;height:22px;accent-color:var(--acc)}
 #aibox .chk input{width:22px;height:22px;accent-color:var(--acc)}
 #aibox .row{margin:0}
 #ai-status{font-weight:600;min-height:1.4em}
@@ -156,6 +158,7 @@ details#hsbox{margin-top:14px;background:var(--soft);border-radius:14px;padding:
     <label><div>Picture size <b class="val" id="hs-size-v"></b></div><span>Smaller if you see the edges of the picture</span><input type="range" id="hs-size" min="50" max="100" value="90"></label>
     <label><div>Lens correction <b class="val" id="hs-lens-v"></b></div><span>Straightens curved lines in the 360 view</span><input type="range" id="hs-lens" min="0" max="100" value="30"></label>
   </div>
+  <label class="chk"><input type="checkbox" id="hs-fill"> Fill the lens <span>Fills each half of the screen with no black. Some of the video's edges are cut off.</span></label>
   <div class="row"><button type="button" id="hs-test" class="main">Show test pattern</button><button type="button" id="hs-reset">Reset</button></div>
 </details>
 
@@ -617,18 +620,23 @@ $('play').addEventListener('click',()=>{vid.paused?vid.play().catch(()=>st('Tap 
 $('vr').addEventListener('click',()=>{openHS('video');st('Turn the phone sideways and place it in your headset. Tap the screen to exit.');});
 
 // --- Headset setup (eye distance, up/down, size, lens) ---
-const HS={ipd:50,up:0,size:90,lens:30},HSK='vrbox-headset';
+const HS={ipd:50,up:0,size:90,lens:30,fill:false},HSK='vrbox-headset';
 try{Object.assign(HS,JSON.parse(localStorage.getItem(HSK)||'{}'));}catch(e){}
 const hsIds=['ipd','up','size','lens'];
 function hsShow(){hsIds.forEach(n=>{$('hs-'+n).value=HS[n];$('hs-'+n+'-v').textContent=n==='up'?(HS.up>0?'+':'')+HS.up:HS[n]+(n==='lens'?'':'%');});}
 hsShow();
+$('hs-fill').checked=!!HS.fill;
+$('hs-fill').addEventListener('change',e=>{HS.fill=e.target.checked;try{localStorage.setItem(HSK,JSON.stringify(HS));}catch(err){}});
 hsIds.forEach(n=>$('hs-'+n).addEventListener('input',e=>{HS[n]=+e.target.value;hsShow();try{localStorage.setItem(HSK,JSON.stringify(HS));}catch(err){}}));
-$('hs-reset').addEventListener('click',()=>{Object.assign(HS,{ipd:50,up:0,size:90,lens:30});hsShow();try{localStorage.removeItem(HSK);}catch(e){}});
+$('hs-reset').addEventListener('click',()=>{Object.assign(HS,{ipd:50,up:0,size:90,lens:30,fill:false});hsShow();$('hs-fill').checked=false;try{localStorage.removeItem(HSK);}catch(e){}});
 $('hs-test').addEventListener('click',()=>openHS('test'));
 function eyeRect(i,W,H){
   const cx=W/2+(i?1:-1)*W*HS.ipd/200,cy=H/2-H*HS.up/100;
   // never let a picture cross the middle line or the screen edge, or part of it gets cut off
-  const room=2*Math.max(1,Math.min(cx-(i?W/2:0),(i?W:W/2)-cx));
+  const a=i?W/2:0,b=i?W:W/2;
+  // "Fill the lens": stay centred on the lens but reach every edge of this half (the middle line clips the rest)
+  if(HS.fill){const w=2*Math.max(cx-a,b-cx),h=2*Math.max(cy,H-cy);return {x:cx-w/2,y:cy-h/2,w,h,cx,cy};}
+  const room=2*Math.max(1,Math.min(cx-a,b-cx));
   const w=Math.min(W/2*HS.size/100,room),h=H*HS.size/100;
   return {x:cx-w/2,y:cy-h/2,w,h,cx,cy};
 }
@@ -655,7 +663,7 @@ function drawHS(){
     g.save();g.beginPath();g.rect(i?W/2:0,0,W/2,H);g.clip();
     if(hsMode==='test')drawTest(g,r,i);
     else if(cv.width){
-      const sw=cv.width/2,sh=cv.height,s=Math.min(r.w/sw,r.h/sh);
+      const sw=cv.width/2,sh=cv.height,s=(HS.fill?Math.max:Math.min)(r.w/sw,r.h/sh);
       g.drawImage(cv,i?sw:0,0,sw,sh,r.cx-sw*s/2,r.cy-sh*s/2,sw*s,sh*s);
     }
     g.restore();
