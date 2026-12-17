@@ -57,6 +57,12 @@ small{opacity:.7}
 #v360-hud .spacer{flex:1}
 #v360-hint{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:rgba(18,13,11,.78);color:#fff;padding:8px 16px;border-radius:999px;font-size:14px;pointer-events:none;transition:opacity .35s;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
 #v360-hint.fade{opacity:0}
+#aibox{grid-column:1/-1;display:grid;gap:10px}
+#aibox input[type=password],#aibox input[type=text]{font:16px "Instrument Sans",sans-serif;min-height:44px;border-radius:10px;padding:6px 10px;background:var(--bg);color:var(--ink);border:1px solid #8884;width:100%}
+#aibox .chk{display:flex;gap:8px;align-items:center;font-weight:400}
+#aibox .chk input{width:22px;height:22px;accent-color:var(--acc)}
+#aibox .row{margin:0}
+#ai-status{font-weight:600;min-height:1.4em}
 details#hsbox{margin-top:14px;background:var(--soft);border-radius:14px;padding:4px 16px 12px}
 #hsbox summary{font-weight:600;min-height:44px;display:flex;align-items:center;cursor:pointer}
 #hsbox .grid{padding:0;background:none}
@@ -110,6 +116,7 @@ details#hsbox{margin-top:14px;background:var(--soft);border-radius:14px;padding:
   <label>World around you <span>What you see around the video</span>
     <select id="bg360">
       <option value="auto" selected>Generate a world from the video (automatic)</option>
+      <option value="ai">AI world from Gemini (your API key)</option>
       <option value="extend">Continue the video edges</option>
       <option value="blur">Soft glow from the video</option>
       <option value="cinema">Cinema</option>
@@ -119,6 +126,14 @@ details#hsbox{margin-top:14px;background:var(--soft);border-radius:14px;padding:
       <option value="own">My own background…</option>
     </select>
   </label>
+  <div id="aibox" class="hide">
+    <p class="hs-help">Gemini looks at a frame of your video and paints the whole place around it as a 360 picture. You need your own Gemini API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. The key goes straight from this phone to Google and nowhere else. Google may charge for image generation on your account.</p>
+    <label>Gemini API key<input type="password" id="ai-key" autocomplete="off" spellcheck="false" placeholder="Paste your key here"></label>
+    <label class="chk"><input type="checkbox" id="ai-remember"> Remember the key on this phone</label>
+    <label>Idea for the world (optional) <span>For example: a jungle at night, or a futuristic city</span><input type="text" id="ai-hint" maxlength="200"></label>
+    <div class="row"><button type="button" id="ai-go" class="main">Generate the world</button></div>
+    <div id="ai-status" role="status"></div>
+  </div>
   <label id="bgown" class="hide">Your background <span>A photo or video. A 360 photo (2:1) fits best.</span><input type="file" id="bgfile" accept="image/*,video/*"></label>
   <label><div>Video size <b class="val" id="fov-val">100°</b></div><span>How wide the video is around you (60°–180°)</span><input type="range" id="fov" min="60" max="180" value="100"></label>
   <label id="blurwrap">Background blur <span>Softness of the world around the video</span><input type="range" id="blur360" min="0" max="100" value="40"></label>
@@ -482,7 +497,9 @@ function draw360(){
   const bg=$('bg360').value;
   if(bright>0&&bg!=='blur'){
     ctx.save();ctx.globalAlpha=bright;ctx.imageSmoothingEnabled=true;
-    if(bg==='auto'){
+    if(bg==='ai'&&scenes.ai){
+      ctx.drawImage(scenes.ai,0,0,W,H);
+    }else if(bg==='auto'||bg==='ai'){
       updateAutoWorld(dy,dh);
       ctx.drawImage(autoCv,0,0,W,H);
       // blend the stretched video edges in close to the video so it melts into the world
@@ -670,11 +687,71 @@ $('fov').addEventListener('input',()=>{$('fov-val').textContent=$('fov').value+'
 function syncBg(){
   const b=$('bg360').value;
   $('bgown').classList.toggle('hide',b!=='own');
+  $('aibox').classList.toggle('hide',b!=='ai');
   $('blurwrap').classList.toggle('hide',b!=='extend'&&b!=='blur'&&b!=='auto');
   if(b==='own'&&!bgVid&&!scenes.own)$('bgfile').click();
   markDirty();frame();
 }
 $('bg360').addEventListener('change',syncBg);
+
+// --- AI world from Gemini (viewer's own key; called straight from the browser) ---
+const AIK='vrbox-gemini-key';
+try{const k=localStorage.getItem(AIK);if(k){$('ai-key').value=k;$('ai-remember').checked=true;}}catch(e){}
+$('ai-remember').addEventListener('change',e=>{try{e.target.checked?localStorage.setItem(AIK,$('ai-key').value.trim()):localStorage.removeItem(AIK);}catch(err){}});
+$('ai-key').addEventListener('change',()=>{if($('ai-remember').checked)try{localStorage.setItem(AIK,$('ai-key').value.trim());}catch(e){}});
+const aiSt=t=>$('ai-status').textContent=t;
+const API='https://generativelanguage.googleapis.com/v1beta/';
+let aiModel=null;
+async function gfetch(path,key,body){
+  const r=await fetch(API+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error?.message||('HTTP '+r.status));
+  return j;
+}
+async function pickModel(key){
+  if(aiModel)return aiModel;
+  const j=await gfetch('models?pageSize=1000',key);
+  const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/image|banana/i.test(m.name)&&!/imagen/i.test(m.name)).map(m=>m.name.replace('models/',''));
+  if(!ok.length)throw new Error('Your key has no Gemini image model available.');
+  const pref=[/nano-banana-3/,/3\.1-flash-image(?!.*lite)/,/flash-image/,/pro-image/,/image/];
+  for(const re of pref){const m=ok.find(n=>re.test(n)&&!/preview/.test(n))||ok.find(n=>re.test(n));if(m)return aiModel=m;}
+  return aiModel=ok[0];
+}
+$('ai-go').addEventListener('click',async()=>{
+  const key=$('ai-key').value.trim();
+  if(!key){aiSt('Paste your Gemini API key first.');$('ai-key').focus();return;}
+  if(vid.readyState<2){aiSt('Pick a video first.');return;}
+  if($('ai-remember').checked)try{localStorage.setItem(AIK,key);}catch(e){}
+  const b=$('ai-go');b.disabled=true;
+  try{
+    aiSt('Finding a Gemini image model…');
+    const model=await pickModel(key);
+    // one frame of the video, as a JPEG
+    const f=document.createElement('canvas'),sc=Math.min(1,1024/Math.max(vid.videoWidth,vid.videoHeight));
+    f.width=Math.round(vid.videoWidth*sc);f.height=Math.round(vid.videoHeight*sc);
+    f.getContext('2d').drawImage(vid,0,0,f.width,f.height);
+    const b64=f.toDataURL('image/jpeg',.88).split(',')[1];
+    const hint=$('ai-hint').value.trim();
+    const prompt='This is one frame from a video. Imagine the whole place where this video was filmed and paint it as a seamless 360-degree equirectangular panorama: the full sphere around the viewer, horizon exactly in the middle, and the left and right edges must join seamlessly. Put the scene from this frame in the center of the panorama and continue it naturally in every direction: what is to the left, to the right and behind the camera, the sky or ceiling above and the ground or floor below. Match the lighting, colours, time of day and style of the frame. No text, no borders, no frames, no split screens.'+(hint?' The viewer also asked for: '+hint+'.':'');
+    const body=cfg=>({contents:[{parts:[{inlineData:{mimeType:'image/jpeg',data:b64}},{text:prompt}]}],generationConfig:Object.assign({responseModalities:['TEXT','IMAGE']},cfg)});
+    aiSt('Gemini ('+model+') is painting the world… this can take up to a minute.');
+    let j;
+    try{j=await gfetch('models/'+model+':generateContent',key,body({imageConfig:{aspectRatio:'21:9'}}));}
+    catch(e){if(/aspect|imageConfig|Invalid JSON|Unknown name/i.test(e.message))j=await gfetch('models/'+model+':generateContent',key,body({}));else throw e;}
+    const part=(j.candidates?.[0]?.content?.parts||[]).find(p=>p.inlineData||p.inline_data);
+    if(!part)throw new Error(j.candidates?.[0]?.finishReason==='SAFETY'?'Gemini refused this frame. Try another moment in the video.':'Gemini did not send back a picture. Try again.');
+    const d=part.inlineData||part.inline_data;
+    const im=new Image();
+    await new Promise((ok,no)=>{im.onload=ok;im.onerror=()=>no(new Error('The picture from Gemini could not be opened.'));im.src='data:'+(d.mimeType||d.mime_type||'image/png')+';base64,'+d.data;});
+    const c=document.createElement('canvas');c.width=2048;c.height=1024;c.getContext('2d').drawImage(im,0,0,2048,1024);
+    scenes.ai=c;markDirty();frame();
+    aiSt('Done. Tap “Watch in 360” to look around. Not happy? Press Generate again.');
+    b.textContent='Generate again';
+  }catch(e){
+    const m=String(e.message||e);
+    aiSt(/API key|API_KEY|permission|401|403/i.test(m)?'Google did not accept this key: '+m:/quota|billing|429/i.test(m)?'Your Gemini account is out of quota or needs billing for images: '+m:/Failed to fetch|NetworkError/i.test(m)?'Could not reach Google. Check your internet connection.':m);
+  }finally{b.disabled=false;}
+});
 $('bgfile').addEventListener('change',e=>{const f=e.target.files[0];if(f)useOwnBackground(f);});
 $('res360').addEventListener('change',()=>{if(mode==='360'&&!(rec&&rec.state==='recording')){applyCanvasSize();markDirty();frame();}});
 
