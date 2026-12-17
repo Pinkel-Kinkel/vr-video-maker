@@ -626,8 +626,10 @@ hsIds.forEach(n=>$('hs-'+n).addEventListener('input',e=>{HS[n]=+e.target.value;h
 $('hs-reset').addEventListener('click',()=>{Object.assign(HS,{ipd:50,up:0,size:90,lens:30});hsShow();try{localStorage.removeItem(HSK);}catch(e){}});
 $('hs-test').addEventListener('click',()=>openHS('test'));
 function eyeRect(i,W,H){
-  const w=W/2*HS.size/100,h=H*HS.size/100;
   const cx=W/2+(i?1:-1)*W*HS.ipd/200,cy=H/2-H*HS.up/100;
+  // never let a picture cross the middle line or the screen edge, or part of it gets cut off
+  const room=2*Math.max(1,Math.min(cx-(i?W/2:0),(i?W:W/2)-cx));
+  const w=Math.min(W/2*HS.size/100,room),h=H*HS.size/100;
   return {x:cx-w/2,y:cy-h/2,w,h,cx,cy};
 }
 const lensK=()=>HS.lens/100*.5;
