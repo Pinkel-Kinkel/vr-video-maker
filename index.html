@@ -57,6 +57,13 @@ small{opacity:.7}
 #v360-hud .spacer{flex:1}
 #v360-hint{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:rgba(18,13,11,.78);color:#fff;padding:8px 16px;border-radius:999px;font-size:14px;pointer-events:none;transition:opacity .35s;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
 #v360-hint.fade{opacity:0}
+details#hsbox{margin-top:14px;background:var(--soft);border-radius:14px;padding:4px 16px 12px}
+#hsbox summary{font-weight:600;min-height:44px;display:flex;align-items:center;cursor:pointer}
+#hsbox .grid{padding:0;background:none}
+.hs-help{margin:4px 0 12px;font-size:15px}
+#hs{position:fixed;inset:0;z-index:1001;background:#000}
+#hs canvas{width:100%;height:100%;display:block}
+#hs-tip{position:absolute;left:0;right:0;bottom:12px;text-align:center;color:#fff8;font-size:14px;pointer-events:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -78,6 +85,7 @@ small{opacity:.7}
 
 <div class="row">
   <button type="button" id="play" disabled>Play</button>
+  <button type="button" id="loopbtn" aria-pressed="false" disabled>Loop: off</button>
   <button type="button" id="vr" class="main" disabled>Watch in VR headset</button>
   <button type="button" id="view360" class="main hide" disabled>Watch in 360</button>
   <button type="button" id="rec" disabled>Make VR video file</button>
@@ -101,7 +109,8 @@ small{opacity:.7}
 <div class="grid hide" id="panel-360">
   <label>World around you <span>What you see around the video</span>
     <select id="bg360">
-      <option value="extend" selected>Continue the video around me</option>
+      <option value="auto" selected>Generate a world from the video (automatic)</option>
+      <option value="extend">Continue the video edges</option>
       <option value="blur">Soft glow from the video</option>
       <option value="cinema">Cinema</option>
       <option value="space">Space</option>
@@ -123,18 +132,32 @@ small{opacity:.7}
   </label>
 </div>
 
+<details id="hsbox">
+  <summary>Headset setup (VR Box and other phone headsets)</summary>
+  <p class="hs-help">If you see the picture twice, or it looks shifted, press <b>Show test pattern</b>, put the phone in the headset and look. Take it out, move <b>Eye distance</b> (and <b>Up / down</b>) a little, and try again until you see one sharp cross. Your settings are saved on this phone.</p>
+  <div class="grid">
+    <label><div>Eye distance <b class="val" id="hs-ipd-v"></b></div><span>Move the two pictures closer or further apart</span><input type="range" id="hs-ipd" min="30" max="70" step="0.5" value="50"></label>
+    <label><div>Up / down <b class="val" id="hs-up-v"></b></div><span>If the phone sits high or low in the headset</span><input type="range" id="hs-up" min="-20" max="20" step="0.5" value="0"></label>
+    <label><div>Picture size <b class="val" id="hs-size-v"></b></div><span>Smaller if you see the edges of the picture</span><input type="range" id="hs-size" min="50" max="100" value="90"></label>
+    <label><div>Lens correction <b class="val" id="hs-lens-v"></b></div><span>Straightens curved lines in the 360 view</span><input type="range" id="hs-lens" min="0" max="100" value="30"></label>
+  </div>
+  <div class="row"><button type="button" id="hs-test" class="main">Show test pattern</button><button type="button" id="hs-reset">Reset</button></div>
+</details>
+
 <div id="status" role="status"></div>
 <div id="bar"><i></i></div>
 <div id="out"></div>
 
 <ul class="steps">
   <li><b>1. Pick a video</b>Any normal video works.</li>
-  <li><b>2. Choose a mode</b>Use 3D side-by-side for stereo depth, or 360 VR to map your video onto a full 2:1 sphere with blurred ambient fill.</li>
+  <li><b>2. Choose a mode</b>Use 3D side-by-side for stereo depth, or 360 VR to put your video inside a whole world that is generated around it.</li>
   <li><b>3. Watch</b>Tap “Watch in VR headset” for stereo, or “Watch in 360” to drag, tilt your phone, or split for a VR headset.</li>
   <li><b>4. Keep it</b>“Make VR video file” plays it through once and gives you a downloadable video file.</li>
 </ul>
 <p><small>In 3D side-by-side mode, depth is simulated from a flat video. In 360 VR mode, the output is a 2:1 equirectangular video; YouTube and some VR players may need 360° metadata injected (for example with Google’s Spatial Media Metadata Injector) to recognize it automatically. Saved files are WebM or MP4 depending on your browser.</small></p>
 </main>
+
+<div id="hs" class="hide" role="dialog" aria-label="Headset view"><canvas id="hcv"></canvas><div id="hs-tip">Tap the screen to exit</div></div>
 
 <div id="viewer360" class="hide" role="dialog" aria-modal="true" aria-label="360 VR viewer">
   <canvas id="glcv"></canvas>
@@ -200,6 +223,81 @@ function sceneCanvas(name){
   }else return null;
   return scenes[name]=c;
 }
+// stretch the video's outer pixels outwards so the scene continues around you
+function buildExtend(vw,vh,dx,dy,dw,dh,W,H){
+  const ew=ext1.width,eh=ext1.height,sx=ew/W,sy=eh/H;
+  const x0=dx*sx,y0=dy*sy,w0=dw*sx,h0=dh*sy,e=Math.max(2,vw*0.01);
+  e1ctx.clearRect(0,0,ew,eh);
+  e1ctx.drawImage(vid,0,0,e,vh,0,y0,x0+1,h0);
+  e1ctx.drawImage(vid,vw-e,0,e,vh,x0+w0-1,y0,ew-x0-w0+1,h0);
+  e1ctx.drawImage(vid,0,0,vw,vh,x0,y0,w0,h0);
+  e1ctx.drawImage(ext1,0,y0,ew,1,0,0,ew,y0+1);
+  e1ctx.drawImage(ext1,0,y0+h0-1,ew,1,0,y0+h0-1,ew,eh-y0-h0+1);
+  const px=(2+(+$('blur360').value/100)*14).toFixed(1);
+  e2ctx.clearRect(0,0,ew,eh);
+  if('filter' in e2ctx){
+    e2ctx.filter=`blur(${px}px)`;
+    e2ctx.drawImage(ext1,-ew,0);e2ctx.drawImage(ext1,0,0);e2ctx.drawImage(ext1,ew,0);
+    e2ctx.filter='none';
+  }else e2ctx.drawImage(ext1,0,0);
+}
+
+// "Generate a world": reads the video's sky, ground, horizon and colours and paints a matching world around it
+const mixCv=document.createElement('canvas'),mxctx=mixCv.getContext('2d');mixCv.width=512;mixCv.height=256;
+const autoCv=document.createElement('canvas'),actx=autoCv.getContext('2d');autoCv.width=1024;autoCv.height=512;
+const smp=document.createElement('canvas'),sctx=smp.getContext('2d',{willReadFrequently:true});smp.width=32;smp.height=18;
+const world={t:0,sky:null,top:null,mid:null,gnd:null,low:null,hz:.55,feat:[]};
+(()=>{const R=rnd(11);for(let i=0;i<60;i++)world.feat.push([R(),R(),R(),R()]);})();
+const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+const css=(c,a=1)=>`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+const shade=(c,f)=>c.map(v=>Math.max(0,Math.min(255,v*f)));
+function updateAutoWorld(dy,dh){
+  const now=performance.now();
+  if(now-world.t<400&&world.sky)return;
+  world.t=now;
+  sctx.drawImage(vid,0,0,32,18);
+  let d;try{d=sctx.getImageData(0,0,32,18).data;}catch(e){return;}
+  const row=r=>{let a=[0,0,0];for(let x=0;x<32;x++){const i=(r*32+x)*4;a[0]+=d[i];a[1]+=d[i+1];a[2]+=d[i+2];}return a.map(v=>v/32);};
+  const rows=[...Array(18)].map((_,r)=>row(r));
+  const avg=(a,b)=>{let s=[0,0,0];for(let r=a;r<b;r++)s=s.map((v,i)=>v+rows[r][i]);return s.map(v=>v/(b-a));};
+  // horizon guess: the biggest colour jump between rows
+  let best=0,hr=10;
+  for(let r=3;r<15;r++){const a=rows[r],b=rows[r+1],dd=Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);if(dd>best){best=dd;hr=r+1;}}
+  const hz=best>18?hr/18:.55;
+  const tgt={top:avg(0,2),sky:avg(0,Math.max(1,Math.round(hz*18*.6))),mid:avg(Math.max(0,Math.round(hz*18)-2),Math.min(18,Math.round(hz*18)+1)),gnd:avg(Math.min(17,Math.round(hz*18)+1),18),low:avg(16,18)};
+  const k=world.sky?.25:1;
+  for(const n of ['top','sky','mid','gnd','low'])world[n]=world[n]?mix(world[n],tgt[n],k):tgt[n];
+  world.hz+=(hz-world.hz)*k;
+  paintWorld(dy,dh);
+}
+function paintWorld(dy,dh){
+  const W=autoCv.width,H=autoCv.height,g=actx,cvH=cv.height;
+  const hy=Math.round((dy+world.hz*dh)/cvH*H); // horizon lines up with the video's horizon
+  const lum=c=>.3*c[0]+.59*c[1]+.11*c[2];
+  // sky
+  let l=g.createLinearGradient(0,0,0,hy);
+  l.addColorStop(0,css(shade(world.top,.55)));l.addColorStop(.6,css(world.sky));l.addColorStop(1,css(mix(world.sky,world.mid,.5)));
+  g.fillStyle=l;g.fillRect(0,0,W,hy);
+  // clouds when the sky is bright, stars when it is dark
+  const skyL=lum(world.sky);
+  world.feat.forEach(([a,b,c,e],i)=>{
+    if(skyL>110){if(i>25)return;g.fillStyle=css(mix(world.sky,[255,255,255],.55),.35);g.beginPath();g.ellipse(a*W,hy*(.15+b*.6),40+c*90,10+e*14,0,0,7);g.fill();}
+    else if(skyL<70){g.fillStyle=`rgba(255,255,240,${.3+c*.6})`;g.fillRect(a*W,b*hy*.9,1+e*1.5,1+e*1.5);}
+  });
+  // far hills / skyline on the horizon, in the video's own middle colours
+  for(let k=0;k<2;k++){
+    g.fillStyle=css(mix(world.mid,world.gnd,.3+k*.35));
+    g.beginPath();g.moveTo(0,hy);
+    for(let x=0;x<=W;x+=8){const h=(18-k*7)*(1+Math.sin(x/(70+k*40)+k*2)+.5*Math.sin(x/23+k))*(H/512);g.lineTo(x,hy-Math.max(0,h));}
+    g.lineTo(W,hy);g.fill();
+  }
+  // ground
+  l=g.createLinearGradient(0,hy,0,H);
+  l.addColorStop(0,css(mix(world.mid,world.gnd,.6)));l.addColorStop(.35,css(world.gnd));l.addColorStop(1,css(shade(world.low,.45)));
+  g.fillStyle=l;g.fillRect(0,hy,W,H-hy);
+  world.feat.forEach(([a,b,c,e])=>{g.fillStyle=css(shade(world.gnd,.75+c*.5),.35);const y=hy+(H-hy)*(.1+b*.85);g.beginPath();g.ellipse(a*W,y,(14+e*40)*(1+b),(3+c*5)*(1+b),0,0,7);g.fill();});
+}
+
 function useOwnBackground(f){
   if(bgVid){bgVid.pause();bgVid.removeAttribute('src');}
   if(bgUrl)URL.revokeObjectURL(bgUrl);
@@ -218,7 +316,7 @@ function useOwnBackground(f){
 let mode='sbs';
 let url=null,outUrl=null,raf=0,rec=null,audio=null,loaded=false;
 let dirty=true,texDirty=true,lastVidTime=-1;
-const btns=['play','vr','view360','rec','again'];
+const btns=['play','loopbtn','vr','view360','rec','again'];
 const st=t=>$('status').textContent=t;
 const bar=p=>$('bar').firstChild.style.width=(p*100).toFixed(1)+'%';
 const markDirty=()=>{dirty=true;};
@@ -384,23 +482,23 @@ function draw360(){
   const bg=$('bg360').value;
   if(bright>0&&bg!=='blur'){
     ctx.save();ctx.globalAlpha=bright;ctx.imageSmoothingEnabled=true;
-    if(bg==='extend'){
-      // stretch the video's outer pixels outwards so the scene continues around you
-      const ew=ext1.width,eh=ext1.height,sx=ew/W,sy=eh/H;
-      const x0=dx*sx,y0=dy*sy,w0=dw*sx,h0=dh*sy,e=Math.max(2,vw*0.01),f=Math.max(2,vh*0.01);
-      e1ctx.clearRect(0,0,ew,eh);
-      e1ctx.drawImage(vid,0,0,e,vh,0,y0,x0+1,h0);              // left edge -> left side
-      e1ctx.drawImage(vid,vw-e,0,e,vh,x0+w0-1,y0,ew-x0-w0+1,h0); // right edge -> right side
-      e1ctx.drawImage(vid,0,0,vw,vh,x0,y0,w0,h0);
-      e1ctx.drawImage(ext1,0,y0,ew,1,0,0,ew,y0+1);               // top row -> sky
-      e1ctx.drawImage(ext1,0,y0+h0-1,ew,1,0,y0+h0-1,ew,eh-y0-h0+1); // bottom row -> ground
-      const px=(2+(+$('blur360').value/100)*14).toFixed(1);
-      e2ctx.clearRect(0,0,ew,eh);
-      if('filter' in e2ctx){
-        e2ctx.filter=`blur(${px}px)`;
-        e2ctx.drawImage(ext1,-ew,0);e2ctx.drawImage(ext1,0,0);e2ctx.drawImage(ext1,ew,0);
-        e2ctx.filter='none';
-      }else e2ctx.drawImage(ext1,0,0);
+    if(bg==='auto'){
+      updateAutoWorld(dy,dh);
+      ctx.drawImage(autoCv,0,0,W,H);
+      // blend the stretched video edges in close to the video so it melts into the world
+      buildExtend(vw,vh,dx,dy,dw,dh,W,H);
+      const mw=mixCv.width,mh=mixCv.height,sx=mw/W,sy=mh/H;
+      mxctx.globalCompositeOperation='source-over';mxctx.clearRect(0,0,mw,mh);
+      mxctx.drawImage(ext2,0,0,mw,mh);
+      mxctx.globalCompositeOperation='destination-in';
+      mxctx.save();mxctx.translate(mw/2,mh/2);
+      const rx=dw/2*sx,ry=dh/2*sy;mxctx.scale(rx/ry,1);
+      const gr=mxctx.createRadialGradient(0,0,ry*.9,0,0,ry*2.1);gr.addColorStop(0,'#000');gr.addColorStop(1,'rgba(0,0,0,0)');
+      mxctx.fillStyle=gr;mxctx.fillRect(-mw*4,-mh,mw*8,mh*2);mxctx.restore();
+      mxctx.globalCompositeOperation='source-over';
+      ctx.drawImage(mixCv,0,0,W,H);
+    }else if(bg==='extend'){
+      buildExtend(vw,vh,dx,dy,dw,dh,W,H);
       ctx.drawImage(ext2,0,0,W,H);
     }else if(bg==='own'&&bgVid&&bgVid.readyState>=2){
       ctx.drawImage(bgVid,0,0,W,H);
@@ -492,19 +590,78 @@ function frame(){
     texDirty=true;
   }
   if(v360.open)render360Viewer();
+  if(hsMode)drawHS();
 }
 
 function loop(){cancelAnimationFrame(raf);const f=()=>{frame();raf=requestAnimationFrame(f)};f();}
 
 // --- Main controls ---
 $('play').addEventListener('click',()=>{vid.paused?vid.play().catch(()=>st('Tap Play again to start.')):vid.pause()});
-$('vr').addEventListener('click',async()=>{
-  try{await $('stage').requestFullscreen();}catch(e){}
+$('vr').addEventListener('click',()=>{openHS('video');st('Turn the phone sideways and place it in your headset. Tap the screen to exit.');});
+
+// --- Headset setup (eye distance, up/down, size, lens) ---
+const HS={ipd:50,up:0,size:90,lens:30},HSK='vrbox-headset';
+try{Object.assign(HS,JSON.parse(localStorage.getItem(HSK)||'{}'));}catch(e){}
+const hsIds=['ipd','up','size','lens'];
+function hsShow(){hsIds.forEach(n=>{$('hs-'+n).value=HS[n];$('hs-'+n+'-v').textContent=n==='up'?(HS.up>0?'+':'')+HS.up:HS[n]+(n==='lens'?'':'%');});}
+hsShow();
+hsIds.forEach(n=>$('hs-'+n).addEventListener('input',e=>{HS[n]=+e.target.value;hsShow();try{localStorage.setItem(HSK,JSON.stringify(HS));}catch(err){}}));
+$('hs-reset').addEventListener('click',()=>{Object.assign(HS,{ipd:50,up:0,size:90,lens:30});hsShow();try{localStorage.removeItem(HSK);}catch(e){}});
+$('hs-test').addEventListener('click',()=>openHS('test'));
+function eyeRect(i,W,H){
+  const w=W/2*HS.size/100,h=H*HS.size/100;
+  const cx=W/2+(i?1:-1)*W*HS.ipd/200,cy=H/2-H*HS.up/100;
+  return {x:cx-w/2,y:cy-h/2,w,h,cx,cy};
+}
+const lensK=()=>HS.lens/100*.5;
+let hsMode=null;const hcv=$('hcv'),hctx=hcv.getContext('2d');
+async function openHS(m){
+  hsMode=m;$('hs').classList.remove('hide');
+  try{await $('hs').requestFullscreen();}catch(e){}
   try{await screen.orientation.lock('landscape');}catch(e){}
-  vid.play().catch(()=>{});
-  st('Turn the phone sideways and place it in your headset.');
-});
+  if(m==='video')vid.play().catch(()=>{});
+}
+function closeHS(){
+  if(!hsMode)return;hsMode=null;$('hs').classList.add('hide');
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+}
+$('hs').addEventListener('click',closeHS);
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&hsMode)closeHS();});
+function drawHS(){
+  const dpr=Math.min(devicePixelRatio||1,2),W=Math.round(hcv.clientWidth*dpr),H=Math.round(hcv.clientHeight*dpr);
+  if(hcv.width!==W||hcv.height!==H){hcv.width=W;hcv.height=H;}
+  const g=hctx;g.fillStyle='#000';g.fillRect(0,0,W,H);
+  for(const i of [0,1]){
+    const r=eyeRect(i,W,H);
+    g.save();g.beginPath();g.rect(i?W/2:0,0,W/2,H);g.clip();
+    if(hsMode==='test')drawTest(g,r,i);
+    else if(cv.width){
+      const sw=cv.width/2,sh=cv.height,s=Math.min(r.w/sw,r.h/sh);
+      g.drawImage(cv,i?sw:0,0,sw,sh,r.cx-sw*s/2,r.cy-sh*s/2,sw*s,sh*s);
+    }
+    g.restore();
+  }
+  g.fillStyle='#444';g.fillRect(W/2-1,0,2,H);
+}
+function drawTest(g,r,i){
+  const k=lensK(),inv=(x,y)=>{let px=x,py=y;for(let n=0;n<6;n++){const f=1+k*(px*px+py*py);px=x/f;py=y/f;}return [r.cx+px*r.w/2,r.cy+py*r.h/2];};
+  g.strokeStyle='#5fa8ff';g.lineWidth=2;
+  for(let v=-1;v<=1.001;v+=.25){
+    for(const vert of [0,1]){g.beginPath();for(let t=-1;t<=1.001;t+=.05){const [x,y]=vert?inv(v,t):inv(t,v);t<=-1?g.moveTo(x,y):g.lineTo(x,y);}g.stroke();}
+  }
+  g.strokeStyle='#ff4a1c';g.lineWidth=5;g.beginPath();
+  g.moveTo(r.cx-40,r.cy);g.lineTo(r.cx+40,r.cy);g.moveTo(r.cx,r.cy-40);g.lineTo(r.cx,r.cy+40);g.stroke();
+  g.beginPath();g.arc(r.cx,r.cy,r.h*.18,0,7);g.stroke();
+  g.fillStyle='#fff';g.font=`${Math.round(r.h*.06)}px sans-serif`;g.textAlign='center';
+  g.fillText(i?'RIGHT eye':'LEFT eye',r.cx,r.cy-r.h*.25);
+  g.fillText('Eye distance '+HS.ipd+'%  ·  Up/down '+HS.up,r.cx,r.cy+r.h*.32);
+}
+
+// --- Loop ---
+let loopOn=false;
+$('loopbtn').addEventListener('click',()=>{loopOn=!loopOn;vid.loop=loopOn;$('loopbtn').textContent='Loop: '+(loopOn?'on':'off');$('loopbtn').setAttribute('aria-pressed',String(loopOn));});
 document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)try{screen.orientation.unlock()}catch(e){}});
+
 $('again').addEventListener('click',()=>{if(rec&&rec.state==='recording')rec.stop();vid.pause();$('file').value='';$('file').click()});
 
 ['depth','zoom','curve','gap','style'].forEach(i=>$(i).addEventListener('input',()=>{markDirty();frame();}));
@@ -513,7 +670,7 @@ $('fov').addEventListener('input',()=>{$('fov-val').textContent=$('fov').value+'
 function syncBg(){
   const b=$('bg360').value;
   $('bgown').classList.toggle('hide',b!=='own');
-  $('blurwrap').classList.toggle('hide',b!=='extend'&&b!=='blur');
+  $('blurwrap').classList.toggle('hide',b!=='extend'&&b!=='blur'&&b!=='auto');
   if(b==='own'&&!bgVid&&!scenes.own)$('bgfile').click();
   markDirty();frame();
 }
@@ -547,6 +704,7 @@ $('rec').addEventListener('click',async()=>{
   rec.onstop=()=>{
     vid.removeEventListener('timeupdate',prog);
     vid.removeEventListener('ended',onEnded);
+    vid.loop=loopOn;
     lockUI(false);
     const type=rec.mimeType||mime||'video/webm',ext=type.includes('mp4')?'mp4':'webm';
     const blob=new Blob(chunks,{type});
@@ -677,9 +835,11 @@ function initWebGL(){
     uniform mat3 uRot;
     uniform float uTanHalfFov;
     uniform float uAspect;
+    uniform float uK;
     const float PI=3.14159265359;
     void main(){
-      vec3 rayCam=normalize(vec3(vNdc.x*uTanHalfFov*uAspect,vNdc.y*uTanHalfFov,-1.0));
+      vec2 p=vNdc*(1.0+uK*dot(vNdc,vNdc));
+      vec3 rayCam=normalize(vec3(p.x*uTanHalfFov*uAspect,p.y*uTanHalfFov,-1.0));
       vec3 d=uRot*rayCam;
       float lon=atan(d.x,-d.z);
       float lat=asin(clamp(d.y,-1.0,1.0));
@@ -717,6 +877,7 @@ function initWebGL(){
   v360.uRot=gl.getUniformLocation(prog,'uRot');
   v360.uTanHalfFov=gl.getUniformLocation(prog,'uTanHalfFov');
   v360.uAspect=gl.getUniformLocation(prog,'uAspect');
+  v360.uK=gl.getUniformLocation(prog,'uK');
   return true;
 }
 
@@ -747,16 +908,18 @@ function render360Viewer(){
   const W=glcv.width,H=glcv.height;
   if(v360.vrSplit){
     const hw=Math.floor(W/2);
-    const asp=hw/Math.max(1,H);
-    gl.uniform1f(v360.uAspect,asp);setFov(asp);
-    // Left eye viewport
-    gl.viewport(0,0,hw,H);
-    gl.drawArrays(gl.TRIANGLES,0,6);
-    // Right eye viewport
-    gl.viewport(hw,0,W-hw,H);
-    gl.drawArrays(gl.TRIANGLES,0,6);
+    gl.disable(gl.SCISSOR_TEST);gl.viewport(0,0,W,H);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.SCISSOR_TEST);gl.uniform1f(v360.uK,lensK());
+    for(const i of [0,1]){
+      const r=eyeRect(i,W,H),asp=r.w/Math.max(1,r.h);
+      gl.uniform1f(v360.uAspect,asp);setFov(asp);
+      gl.scissor(i?hw:0,0,i?W-hw:hw,H);
+      gl.viewport(Math.round(r.x),Math.round(H-r.y-r.h),Math.round(r.w),Math.round(r.h));
+      gl.drawArrays(gl.TRIANGLES,0,6);
+    }
+    gl.disable(gl.SCISSOR_TEST);
   }else{
-    gl.viewport(0,0,W,H);
+    gl.viewport(0,0,W,H);gl.uniform1f(v360.uK,0);
     gl.uniform1f(v360.uAspect,W/Math.max(1,H));setFov(W/Math.max(1,H));
     gl.drawArrays(gl.TRIANGLES,0,6);
   }
