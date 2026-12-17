@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VR video maker</title>
+<meta name="description" content="Turn any video into a side-by-side 3D VR video or a 360° equirectangular VR video right in your browser. Watch in a phone VR headset, look around in 360, or record and download.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@800&family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#111,#f4efec);--acc:light-dark(#ff4a1c,#ff6a40);--soft:light-dark(#f3f0ee,#221a17)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1000px;margin:0 auto;padding:16px}
+h1{font:800 clamp(34px,8vw,52px)/1.05 "Sofia Sans Condensed",sans-serif;margin:8px 0 4px}
+p.sub{margin:0 0 14px;opacity:.8}
+.mode{display:inline-flex;gap:4px;padding:4px;background:var(--soft);border-radius:999px;margin:0 0 14px;max-width:100%}
+.mode button{min-height:44px;padding:8px 18px;border-radius:999px;background:transparent;color:var(--ink)}
+.mode button[aria-pressed=true]{background:var(--acc);color:#fff}
+#stage{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:2/1;display:grid;place-items:center}
+#stage canvas{width:100%;height:100%;display:block;object-fit:contain}
+#pick{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#fff;background:var(--acc);cursor:pointer;padding:16px}
+#pick b{font:800 clamp(28px,7vw,44px)/1.05 "Sofia Sans Condensed",sans-serif;display:block}
+.hide{display:none!important}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+button,.btn{font:600 16px "Instrument Sans",sans-serif;min-height:44px;padding:10px 18px;border-radius:999px;border:0;background:var(--soft);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none}
+button.main,.btn.main{background:var(--acc);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px;background:var(--soft);border-radius:14px;padding:16px}
+label{display:grid;gap:4px;font-weight:600}
+label span{font-weight:400;opacity:.75;font-size:14px}
+.val{float:right;font-variant-numeric:tabular-nums;color:var(--acc)}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+select{font:16px "Instrument Sans",sans-serif;min-height:44px;border-radius:10px;padding:6px 10px;background:var(--bg);color:var(--ink);border:1px solid #8884}
+#status{min-height:1.5em;font-weight:600;margin-top:12px}
+#bar{height:8px;background:var(--soft);border-radius:4px;overflow:hidden;margin-top:6px}
+#bar i{display:block;height:100%;width:0;background:var(--acc)}
+#out video{width:100%;border-radius:14px;background:#000;margin-top:10px;display:block}
+#out .out-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px}
+#out .note{margin:8px 0 0;font-size:14px;opacity:.75}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin-top:20px;padding:0;list-style:none;counter-reset:s}
+.steps li{border-top:4px solid var(--acc);padding-top:8px}
+.steps b{display:block}
+small{opacity:.7}
+#stage:fullscreen{border-radius:0;aspect-ratio:auto;width:100vw;height:100vh}
+#viewer360{position:fixed;inset:0;z-index:1000;background:#000;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
+#glcv{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#glcv:active{cursor:grabbing}
+#vr-split-line{position:absolute;top:0;bottom:0;left:50%;width:2px;margin-left:-1px;background:#333;pointer-events:none}
+#v360-hud{position:absolute;top:0;left:0;right:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 12px max(12px,env(safe-area-inset-left));background:linear-gradient(to bottom,rgba(0,0,0,.72),transparent);transition:opacity .25s}
+#v360-hud.dim{opacity:0;pointer-events:none}
+#v360-hud button{background:rgba(24,20,18,.82);color:#fff;border:1px solid rgba(255,255,255,.2);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);padding:8px 14px;font-size:15px}
+#v360-hud button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+#v360-hud .spacer{flex:1}
+#v360-hint{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:rgba(18,13,11,.78);color:#fff;padding:8px 16px;border-radius:999px;font-size:14px;pointer-events:none;transition:opacity .35s;white-space:nowrap;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
+#v360-hint.fade{opacity:0}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>Turn any video into VR</h1>
+<p class="sub" id="sub">Pick a video from your phone or computer. Make a side-by-side 3D video for a VR headset, or wrap it into a 360° VR video.</p>
+
+<div class="mode" role="group" aria-label="VR mode">
+  <button type="button" id="m-sbs" aria-pressed="true">3D side-by-side</button>
+  <button type="button" id="m-360" aria-pressed="false">360 VR</button>
+</div>
+
+<div id="stage">
+  <canvas id="cv" width="1920" height="960"></canvas>
+  <label id="pick" for="file"><div><b>Tap to pick a video</b>Any video from your camera roll or files</div></label>
+  <input type="file" id="file" accept="video/*">
+</div>
+
+<div class="row">
+  <button type="button" id="play" disabled>Play</button>
+  <button type="button" id="vr" class="main" disabled>Watch in VR headset</button>
+  <button type="button" id="view360" class="main hide" disabled>Watch in 360</button>
+  <button type="button" id="rec" disabled>Make VR video file</button>
+  <button type="button" id="again" disabled>Pick another video</button>
+</div>
+
+<div class="grid" id="panel-sbs">
+  <label>3D depth <span>How much the picture pops out</span><input type="range" id="depth" min="0" max="40" value="14"></label>
+  <label>Zoom <span>Fill more of each eye</span><input type="range" id="zoom" min="80" max="150" value="100"></label>
+  <label>Lens curve <span>Matches headset lenses (0 = flat)</span><input type="range" id="curve" min="0" max="30" value="0"></label>
+  <label>Eye gap <span>Move the two pictures apart</span><input type="range" id="gap" min="0" max="20" value="4"></label>
+  <label>Depth style
+    <select id="style">
+      <option value="pop">Center pops out</option>
+      <option value="flat">Whole picture floats</option>
+      <option value="ground">Floor comes closer</option>
+    </select>
+  </label>
+</div>
+
+<div class="grid hide" id="panel-360">
+  <label><div>Field of view <b class="val" id="fov-val">120°</b></div><span>How wide the video wraps (60°–180°)</span><input type="range" id="fov" min="60" max="180" value="120"></label>
+  <label>Ambient blur <span>Softness of the surrounding 360° fill</span><input type="range" id="blur360" min="0" max="100" value="75"></label>
+  <label>Ambient brightness <span>Glow of the background sphere (0 = black)</span><input type="range" id="ambBright" min="0" max="100" value="55"></label>
+  <label>Edge blend <span>Soften border into ambient fill</span><input type="range" id="feather" min="0" max="100" value="35"></label>
+  <label>Output size
+    <select id="res360">
+      <option value="2048x1024" selected>2048 × 1024 (Phone / fast)</option>
+      <option value="3840x1920">3840 × 1920 (4K equirectangular)</option>
+    </select>
+  </label>
+</div>
+
+<div id="status" role="status"></div>
+<div id="bar"><i></i></div>
+<div id="out"></div>
+
+<ul class="steps">
+  <li><b>1. Pick a video</b>Any normal video works.</li>
+  <li><b>2. Choose a mode</b>Use 3D side-by-side for stereo depth, or 360 VR to map your video onto a full 2:1 sphere with blurred ambient fill.</li>
+  <li><b>3. Watch</b>Tap “Watch in VR headset” for stereo, or “Watch in 360” to drag, tilt your phone, or split for a VR headset.</li>
+  <li><b>4. Keep it</b>“Make VR video file” plays it through once and gives you a downloadable video file.</li>
+</ul>
+<p><small>In 3D side-by-side mode, depth is simulated from a flat video. In 360 VR mode, the output is a 2:1 equirectangular video; YouTube and some VR players may need 360° metadata injected (for example with Google’s Spatial Media Metadata Injector) to recognize it automatically. Saved files are WebM or MP4 depending on your browser.</small></p>
+</main>
+
+<div id="viewer360" class="hide" role="dialog" aria-modal="true" aria-label="360 VR viewer">
+  <canvas id="glcv"></canvas>
+  <div id="vr-split-line" class="hide"></div>
+  <div id="v360-hud">
+    <button type="button" id="v360-play">Play</button>
+    <button type="button" id="v360-vr" aria-pressed="false">VR headset</button>
+    <button type="button" id="v360-gyro" aria-pressed="false">Gyro</button>
+    <button type="button" id="v360-reset">Recenter</button>
+    <span class="spacer"></span>
+    <button type="button" id="v360-close" aria-label="Close 360 viewer">Close</button>
+  </div>
+  <div id="v360-hint">Drag or tilt phone to look around</div>
+</div>
+
+<script>
+{
+const $=i=>document.getElementById(i);
+const cv=$('cv'),ctx=cv.getContext('2d'),vid=document.createElement('video');
+vid.playsInline=true;vid.setAttribute('playsinline','');vid.crossOrigin='anonymous';
+
+// Offscreen canvases for SBS eye, 360 ambient blur, and 360 feathered foreground
+const eye=document.createElement('canvas'),ectx=eye.getContext('2d');
+const amb1=document.createElement('canvas'),a1ctx=amb1.getContext('2d');
+const amb2=document.createElement('canvas'),a2ctx=amb2.getContext('2d');
+amb1.width=160;amb1.height=80;amb2.width=160;amb2.height=80;
+const fgCv=document.createElement('canvas'),fctx=fgCv.getContext('2d');
+const maskCv=document.createElement('canvas'),mctx=maskCv.getContext('2d');
+let maskKey='';
+
+let mode='sbs';
+let url=null,outUrl=null,raf=0,rec=null,audio=null,loaded=false;
+let dirty=true,texDirty=true,lastVidTime=-1;
+const btns=['play','vr','view360','rec','again'];
+const st=t=>$('status').textContent=t;
+const bar=p=>$('bar').firstChild.style.width=(p*100).toFixed(1)+'%';
+const markDirty=()=>{dirty=true;};
+
+function parse360Res(){
+  const [w,h]=$('res360').value.split('x').map(Number);
+  return {w:w||2048,h:h||1024};
+}
+
+function applyCanvasSize(){
+  if(mode==='360'){
+    const {w,h}=parse360Res();
+    cv.width=w;cv.height=h;
+    $('stage').style.aspectRatio='2 / 1';
+  }else{
+    if(loaded){
+      const w=vid.videoWidth||1280,h=vid.videoHeight||720;
+      const s=Math.min(1,960/Math.max(w,h));
+      eye.width=Math.round(w*s);eye.height=Math.round(h*s);
+      cv.width=eye.width*2;cv.height=eye.height;
+      $('stage').style.aspectRatio=cv.width+'/'+cv.height;
+    }else{
+      cv.width=1920;cv.height=960;
+      $('stage').style.aspectRatio='2 / 1';
+    }
+  }
+}
+
+function setMode(next){
+  if(rec&&rec.state==='recording')return;
+  mode=next;
+  const is360=mode==='360';
+  $('m-sbs').setAttribute('aria-pressed',String(!is360));
+  $('m-360').setAttribute('aria-pressed',String(is360));
+  $('panel-sbs').classList.toggle('hide',is360);
+  $('panel-360').classList.toggle('hide',!is360);
+  $('vr').classList.toggle('hide',is360);
+  $('view360').classList.toggle('hide',!is360);
+  $('rec').textContent=is360?'Make 360 video file':'Make VR video file';
+  applyCanvasSize();
+  markDirty();
+  if(loaded){
+    frame();
+    st(is360?'360 VR mode ready. Press Watch in 360 to look around, or record a 2:1 equirectangular file.':'3D side-by-side mode ready. Press Play, or go straight to VR.');
+  }
+}
+
+$('m-sbs').addEventListener('click',()=>setMode('sbs'));
+$('m-360').addEventListener('click',()=>setMode('360'));
+
+$('file').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(rec&&rec.state==='recording')rec.stop();
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(f);vid.src=url;vid.load();
+  st('Loading '+f.name+'…');
+});
+
+vid.addEventListener('loadedmetadata',()=>{
+  loaded=true;
+  lastVidTime=-1;
+  applyCanvasSize();
+  markDirty();
+  $('pick').classList.add('hide');
+  btns.forEach(b=>$(b).disabled=false);
+  st(mode==='360'?'Ready. Tap Watch in 360 to look around, or record a 360 file.':'Ready. Press Play, or go straight to VR.');
+  vid.currentTime=0.01;
+  loop();
+});
+['loadeddata','seeked','canplay'].forEach(ev=>vid.addEventListener(ev,()=>{markDirty();frame();}));
+vid.addEventListener('error',()=>st('This video could not be opened. Try an MP4 file.'));
+function syncPlayLabel(){
+  const lbl=vid.paused?'Play':'Pause';
+  $('play').textContent=lbl;
+  $('v360-play').textContent=lbl;
+}
+vid.addEventListener('play',syncPlayLabel);
+vid.addEventListener('pause',syncPlayLabel);
+
+// --- Side-by-side 3D renderer ---
+function drawEye(sign){
+  const W=eye.width,H=eye.height,d=+$('depth').value/1000*W,z=+$('zoom').value/100,style=$('style').value;
+  ectx.fillStyle='#000';ectx.fillRect(0,0,W,H);
+  const sw=W*z,sh=H*z,ox=(W-sw)/2,oy=(H-sh)/2;
+  if(style==='flat'){
+    ectx.drawImage(vid,ox+sign*d,oy,sw,sh);
+  }else{
+    const n=24;
+    for(let i=0;i<n;i++){
+      let k;
+      if(style==='pop'){const t=(i+.5)/n*2-1;k=1-t*t;}
+      else k=(i+.5)/n;
+      const shift=sign*d*(0.3+k);
+      if(style==='pop'){
+        const sx=vid.videoWidth*i/n,sW=vid.videoWidth/n+1;
+        ectx.drawImage(vid,sx,0,sW,vid.videoHeight,ox+sw*i/n+shift,oy,sw/n+1,sh);
+      }else{
+        const sy=vid.videoHeight*i/n,sH=vid.videoHeight/n+1;
+        ectx.drawImage(vid,0,sy,vid.videoWidth,sH,ox+shift,oy+sh*i/n,sw,sh/n+1);
+      }
+    }
+  }
+}
+function place(sign){
+  const W=eye.width,H=eye.height,c=+$('curve').value/100,g=+$('gap').value/100*W/2;
+  const x0=sign<0?0:W;
+  ctx.save();ctx.beginPath();ctx.rect(x0,0,W,H);ctx.clip();
+  const cx=x0+W/2+(sign<0?-g:g);
+  if(c>0){
+    const rows=40;
+    for(let r=0;r<rows;r++){
+      const t=(r+.5)/rows*2-1,s=1-c*t*t;
+      ctx.drawImage(eye,0,H*r/rows,W,H/rows+1,cx-W*s/2,H/2+(H*r/rows-H/2)*(1-c*.5),W*s,(H/rows)*(1-c*.5)+1);
+    }
+  }else ctx.drawImage(eye,cx-W/2,0);
+  ctx.restore();
+}
+
+// --- 360 Equirectangular renderer ---
+function ensureFeatherMask(fw,fh,feather){
+  const key=fw+'x'+fh+':'+feather;
+  if(maskKey===key)return;
+  maskKey=key;
+  maskCv.width=fw;maskCv.height=fh;
+  const e=Math.max(0.005,(feather/100)*0.16);
+  mctx.globalCompositeOperation='source-over';
+  mctx.clearRect(0,0,fw,fh);
+  const gx=mctx.createLinearGradient(0,0,fw,0);
+  gx.addColorStop(0,'rgba(255,255,255,0)');
+  gx.addColorStop(e,'#fff');
+  gx.addColorStop(1-e,'#fff');
+  gx.addColorStop(1,'rgba(255,255,255,0)');
+  mctx.fillStyle=gx;
+  mctx.fillRect(0,0,fw,fh);
+  mctx.globalCompositeOperation='destination-in';
+  const gy=mctx.createLinearGradient(0,0,0,fh);
+  gy.addColorStop(0,'rgba(255,255,255,0)');
+  gy.addColorStop(e,'#fff');
+  gy.addColorStop(1-e,'#fff');
+  gy.addColorStop(1,'rgba(255,255,255,0)');
+  mctx.fillStyle=gy;
+  mctx.fillRect(0,0,fw,fh);
+  mctx.globalCompositeOperation='source-over';
+}
+
+function draw360(){
+  const W=cv.width,H=cv.height;
+  ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  if(vid.readyState<2)return;
+  const vw=vid.videoWidth||1280,vh=vid.videoHeight||720;
+
+  // 1. Seamless horizontally-mirrored blurred ambient fill across the full 2:1 sphere
+  const bright=+$('ambBright').value/100;
+  if(bright>0){
+    const blurAmt=+$('blur360').value/100;
+    const aw=amb1.width,ah=amb1.height;
+    a1ctx.imageSmoothingEnabled=true;
+    // Center 50%: normal video [L -> R]
+    a1ctx.drawImage(vid,0,0,vw,vh,aw*0.25,0,aw*0.5,ah);
+    // Left 25%: mirrored left half [M -> L] so u=0.25 matches L and u=0 is M
+    a1ctx.save();
+    a1ctx.translate(aw*0.25,0);a1ctx.scale(-1,1);
+    a1ctx.drawImage(vid,0,0,vw*0.5,vh,0,0,aw*0.25,ah);
+    a1ctx.restore();
+    // Right 25%: mirrored right half [R -> M] so u=0.75 matches R and u=1 is M (zero back seam)
+    a1ctx.save();
+    a1ctx.translate(aw,0);a1ctx.scale(-1,1);
+    a1ctx.drawImage(vid,vw*0.5,0,vw*0.5,vh,0,0,aw*0.25,ah);
+    a1ctx.restore();
+
+    a2ctx.save();
+    a2ctx.clearRect(0,0,aw,ah);
+    a2ctx.imageSmoothingEnabled=true;
+    a2ctx.imageSmoothingQuality='high';
+    const px=(1+blurAmt*11).toFixed(1);
+    if('filter' in a2ctx){
+      a2ctx.filter=`blur(${px}px)`;
+      // Tile horizontally and pad vertically so blur wraps cleanly with no dark edges at poles
+      const pad=14;
+      a2ctx.drawImage(amb1,-aw,-pad,aw,ah+pad*2);
+      a2ctx.drawImage(amb1,0,-pad,aw,ah+pad*2);
+      a2ctx.drawImage(amb1,aw,-pad,aw,ah+pad*2);
+      a2ctx.filter='none';
+    }else{
+      // Fallback multi-pass downscale blur for browsers without ctx.filter
+      const sw=Math.max(12,Math.round(aw*(1-blurAmt*0.85)));
+      const sh=Math.max(6,Math.round(ah*(1-blurAmt*0.85)));
+      a2ctx.drawImage(amb1,0,0,sw,sh);
+      a2ctx.drawImage(amb2,0,0,sw,sh,0,0,aw,ah);
+    }
+    a2ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha=bright;
+    ctx.imageSmoothingEnabled=true;
+    ctx.imageSmoothingQuality='high';
+    ctx.drawImage(amb2,0,0,W,H);
+    ctx.restore();
+  }
+
+  // 2. Sharp video mapped onto the front hemisphere based on horizontal FOV
+  const hfov=+$('fov').value;
+  const aspect=vw/vh;
+  let dw=W*(hfov/360);
+  let dh=dw/aspect;
+  const maxH=H*0.92;
+  if(dh>maxH){dh=maxH;dw=dh*aspect;}
+  const dx=(W-dw)/2,dy=(H-dh)/2;
+  const feather=+$('feather').value;
+
+  if(feather<=0){
+    ctx.drawImage(vid,dx,dy,dw,dh);
+  }else{
+    const fw=Math.max(2,Math.round(dw)),fh=Math.max(2,Math.round(dh));
+    if(fgCv.width!==fw||fgCv.height!==fh){fgCv.width=fw;fgCv.height=fh;}
+    ensureFeatherMask(fw,fh,feather);
+    fctx.globalCompositeOperation='source-over';
+    fctx.clearRect(0,0,fw,fh);
+    fctx.drawImage(vid,0,0,fw,fh);
+    fctx.globalCompositeOperation='destination-in';
+    fctx.drawImage(maskCv,0,0);
+    fctx.globalCompositeOperation='source-over';
+    ctx.drawImage(fgCv,dx,dy,dw,dh);
+  }
+}
+
+function frame(){
+  const recording=Boolean(rec&&rec.state==='recording');
+  const vidMoved=vid.readyState>=2&&(!vid.paused&&vid.currentTime!==lastVidTime);
+  if(dirty||vidMoved||recording){
+    if(vid.readyState>=2){lastVidTime=vid.currentTime;dirty=false;}
+    if(mode==='360'){
+      draw360();
+    }else{
+      ctx.fillStyle='#000';ctx.fillRect(0,0,cv.width,cv.height);
+      if(vid.readyState>=2){drawEye(1);place(-1);drawEye(-1);place(1);}
+      ctx.fillStyle='#333';ctx.fillRect(cv.width/2-1,0,2,cv.height);
+    }
+    texDirty=true;
+  }
+  if(v360.open)render360Viewer();
+}
+
+function loop(){cancelAnimationFrame(raf);const f=()=>{frame();raf=requestAnimationFrame(f)};f();}
+
+// --- Main controls ---
+$('play').addEventListener('click',()=>{vid.paused?vid.play().catch(()=>st('Tap Play again to start.')):vid.pause()});
+$('vr').addEventListener('click',async()=>{
+  try{await $('stage').requestFullscreen();}catch(e){}
+  try{await screen.orientation.lock('landscape');}catch(e){}
+  vid.play().catch(()=>{});
+  st('Turn the phone sideways and place it in your headset.');
+});
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)try{screen.orientation.unlock()}catch(e){}});
+$('again').addEventListener('click',()=>{if(rec&&rec.state==='recording')rec.stop();vid.pause();$('file').value='';$('file').click()});
+
+['depth','zoom','curve','gap','style'].forEach(i=>$(i).addEventListener('input',()=>{markDirty();frame();}));
+$('fov').addEventListener('input',()=>{$('fov-val').textContent=$('fov').value+'°';markDirty();frame();});
+['blur360','ambBright','feather'].forEach(i=>$(i).addEventListener('input',()=>{markDirty();frame();}));
+$('res360').addEventListener('change',()=>{if(mode==='360'&&!(rec&&rec.state==='recording')){applyCanvasSize();markDirty();frame();}});
+
+// --- Recording + normal <a download> ---
+$('rec').addEventListener('click',async()=>{
+  if(rec&&rec.state==='recording'){rec.stop();return;}
+  if(!window.MediaRecorder||!cv.captureStream){st('This browser cannot record video. Try Chrome on Android or desktop.');return;}
+  const stream=cv.captureStream(30);
+  try{
+    if(!audio){const ac=new AudioContext(),src=ac.createMediaElementSource(vid),dst=ac.createMediaStreamDestination();src.connect(dst);src.connect(ac.destination);audio={ac,dst};}
+    await audio.ac.resume();
+    audio.dst.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+  }catch(e){}
+  const types=['video/mp4;codecs=avc1,mp4a','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  const mime=types.find(t=>MediaRecorder.isTypeSupported(t))||'';
+  const chunks=[];
+  const recMode=mode;
+  rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:recMode==='360'?12e6:8e6}:{});
+  rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  const onEnded=()=>{if(rec&&rec.state==='recording')rec.stop();};
+  const prog=()=>bar(vid.duration?vid.currentTime/vid.duration:0);
+  const lockUI=locked=>{
+    $('m-sbs').disabled=locked;
+    $('m-360').disabled=locked;
+    $('res360').disabled=locked;
+  };
+  rec.onstop=()=>{
+    vid.removeEventListener('timeupdate',prog);
+    vid.removeEventListener('ended',onEnded);
+    lockUI(false);
+    const type=rec.mimeType||mime||'video/webm',ext=type.includes('mp4')?'mp4':'webm';
+    const blob=new Blob(chunks,{type});
+    $('rec').textContent=mode==='360'?'Make 360 video file':'Make VR video file';
+    const out=$('out');out.textContent='';
+    if(outUrl)URL.revokeObjectURL(outUrl);
+    outUrl=URL.createObjectURL(blob);
+    const v=document.createElement('video');
+    v.controls=true;v.playsInline=true;v.src=outUrl;
+    out.append(v);
+    const name=(recMode==='360'?'vr-360-video.':'vr-video.')+ext;
+    const row=document.createElement('div');row.className='out-actions';
+    const a=document.createElement('a');
+    a.className='btn main';
+    a.href=outUrl;
+    a.download=name;
+    const sizeTxt=blob.size>=1048576?(blob.size/1048576).toFixed(1)+' MB':Math.max(1,Math.round(blob.size/1024))+' KB';
+    a.textContent='Download '+name+' ('+sizeTxt+')';
+    row.append(a);
+    out.append(row);
+    if(recMode==='360'){
+      const p=document.createElement('p');p.className='note';
+      p.textContent='Note: This is a standard 2:1 equirectangular 360° video. To upload to YouTube or open as 360° in some players, you may need to inject 360 metadata (e.g. Spatial Media Metadata Injector).';
+      out.append(p);
+    }
+    st('Done. Tap Download to save your '+(recMode==='360'?'360 VR':'VR')+' video.');
+    bar(1);
+  };
+  vid.addEventListener('timeupdate',prog);
+  vid.addEventListener('ended',onEnded);
+  vid.pause();vid.currentTime=0;vid.loop=false;
+  lockUI(true);
+  rec.start(1000);
+  $('rec').textContent='Stop and save';
+  st('Recording the '+(recMode==='360'?'360 VR':'VR')+' version… keep this screen open until it finishes.');
+  try{await vid.play();}catch(e){st('Tap Play to start recording.');}
+});
+
+// --- In-page WebGL 360 Viewer (drag + gyro + VR headset split view) ---
+const glcv=$('glcv');
+const v360={
+  open:false,
+  gl:null,
+  prog:null,
+  tex:null,
+  uRot:null,
+  uTanHalfFov:null,
+  uAspect:null,
+  yaw:0,
+  pitch:0,
+  fovDeg:82,
+  vrSplit:false,
+  gyroOn:false,
+  gyroHasData:false,
+  gyroAlpha:0,
+  gyroBeta:90,
+  gyroGamma:0,
+  gyroYawZero:0,
+  needZero:true,
+  dragging:false,
+  lastX:0,
+  lastY:0,
+  dragMoved:false,
+  hudTimer:0
+};
+
+// Column-major 3x3 matrix helpers
+function matMul(a,b){
+  const o=new Float32Array(9);
+  for(let c=0;c<3;c++)for(let r=0;r<3;r++)
+    o[c*3+r]=a[r]*b[c*3]+a[3+r]*b[c*3+1]+a[6+r]*b[c*3+2];
+  return o;
+}
+function rotX(a){const c=Math.cos(a),s=Math.sin(a);return new Float32Array([1,0,0, 0,c,s, 0,-s,c]);}
+function rotY(a){const c=Math.cos(a),s=Math.sin(a);return new Float32Array([c,0,-s, 0,1,0, s,0,c]);}
+function rotZ(a){const c=Math.cos(a),s=Math.sin(a);return new Float32Array([c,s,0, -s,c,0, 0,0,1]);}
+
+function getScreenAngleRad(){
+  const a=(screen.orientation&&typeof screen.orientation.angle==='number')?screen.orientation.angle:(typeof window.orientation==='number'?window.orientation:0);
+  return a*Math.PI/180;
+}
+
+function computeDeviceRot(){
+  const d2r=Math.PI/180;
+  const a=v360.gyroAlpha*d2r,b=v360.gyroBeta*d2r,g=v360.gyroGamma*d2r;
+  const orient=getScreenAngleRad();
+  let m=rotX(-Math.PI/2);
+  m=matMul(m,rotZ(a));
+  m=matMul(m,rotX(b));
+  m=matMul(m,rotY(g));
+  m=matMul(m,rotZ(-orient));
+  return m;
+}
+
+function getCameraMatrix(){
+  if(v360.gyroOn&&v360.gyroHasData){
+    const dev=computeDeviceRot();
+    if(v360.needZero){
+      // Forward ray in world space is -col2 of dev
+      const fx=-dev[6],fz=-dev[8];
+      v360.gyroYawZero=-Math.atan2(-fx,-fz);
+      v360.needZero=false;
+    }
+    return matMul(matMul(rotY(v360.yaw+v360.gyroYawZero),dev),rotX(v360.pitch));
+  }
+  return matMul(rotY(v360.yaw),rotX(v360.pitch));
+}
+
+function initWebGL(){
+  if(v360.gl)return true;
+  const gl=glcv.getContext('webgl',{antialias:false,alpha:false,preserveDrawingBuffer:false});
+  if(!gl)return false;
+  const vsSrc=`
+    attribute vec2 aPos;
+    varying vec2 vNdc;
+    void main(){
+      vNdc=aPos;
+      gl_Position=vec4(aPos,0.0,1.0);
+    }`;
+  const fsSrc=`
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+    varying vec2 vNdc;
+    uniform sampler2D uTex;
+    uniform mat3 uRot;
+    uniform float uTanHalfFov;
+    uniform float uAspect;
+    const float PI=3.14159265359;
+    void main(){
+      vec3 rayCam=normalize(vec3(vNdc.x*uTanHalfFov*uAspect,vNdc.y*uTanHalfFov,-1.0));
+      vec3 d=uRot*rayCam;
+      float lon=atan(d.x,-d.z);
+      float lat=asin(clamp(d.y,-1.0,1.0));
+      vec2 uv=vec2(0.5+lon/(2.0*PI),0.5-lat/PI);
+      gl_FragColor=texture2D(uTex,uv);
+    }`;
+  const compile=(type,src)=>{
+    const sh=gl.createShader(type);
+    gl.shaderSource(sh,src);gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  };
+  const prog=gl.createProgram();
+  gl.attachShader(prog,compile(gl.VERTEX_SHADER,vsSrc));
+  gl.attachShader(prog,compile(gl.FRAGMENT_SHADER,fsSrc));
+  gl.linkProgram(prog);
+  if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+
+  const buf=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]),gl.STATIC_DRAW);
+  const loc=gl.getAttribLocation(prog,'aPos');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+
+  const tex=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+
+  v360.gl=gl;v360.prog=prog;v360.tex=tex;
+  v360.uRot=gl.getUniformLocation(prog,'uRot');
+  v360.uTanHalfFov=gl.getUniformLocation(prog,'uTanHalfFov');
+  v360.uAspect=gl.getUniformLocation(prog,'uAspect');
+  return true;
+}
+
+function resize360Viewer(){
+  if(!v360.open)return;
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  const w=Math.max(1,Math.round(glcv.clientWidth*dpr));
+  const h=Math.max(1,Math.round(glcv.clientHeight*dpr));
+  if(glcv.width!==w||glcv.height!==h){glcv.width=w;glcv.height=h;}
+}
+
+function render360Viewer(){
+  const gl=v360.gl;
+  if(!gl||!v360.open)return;
+  resize360Viewer();
+  gl.useProgram(v360.prog);
+  gl.bindTexture(gl.TEXTURE_2D,v360.tex);
+  if(texDirty){
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cv);
+    texDirty=false;
+  }
+
+  const rot=getCameraMatrix();
+  gl.uniformMatrix3fv(v360.uRot,false,rot);
+  const tanHalf=Math.tan((v360.fovDeg*Math.PI/180)/2);
+  gl.uniform1f(v360.uTanHalfFov,tanHalf);
+
+  const W=glcv.width,H=glcv.height;
+  if(v360.vrSplit){
+    const hw=Math.floor(W/2);
+    const asp=hw/Math.max(1,H);
+    gl.uniform1f(v360.uAspect,asp);
+    // Left eye viewport
+    gl.viewport(0,0,hw,H);
+    gl.drawArrays(gl.TRIANGLES,0,6);
+    // Right eye viewport
+    gl.viewport(hw,0,W-hw,H);
+    gl.drawArrays(gl.TRIANGLES,0,6);
+  }else{
+    gl.viewport(0,0,W,H);
+    gl.uniform1f(v360.uAspect,W/Math.max(1,H));
+    gl.drawArrays(gl.TRIANGLES,0,6);
+  }
+}
+
+function onDeviceOrientation(e){
+  if(e.alpha===null&&e.beta===null&&e.gamma===null)return;
+  v360.gyroAlpha=e.alpha||0;
+  v360.gyroBeta=e.beta||0;
+  v360.gyroGamma=e.gamma||0;
+  if(!v360.gyroHasData){
+    v360.gyroHasData=true;
+    if(v360.gyroOn)$('v360-gyro').setAttribute('aria-pressed','true');
+  }
+}
+
+async function enableGyro(explicit=false){
+  if(typeof DeviceOrientationEvent==='undefined')return false;
+  let requestedIOS=false;
+  try{
+    if(typeof DeviceOrientationEvent.requestPermission==='function'){
+      requestedIOS=true;
+      const res=await DeviceOrientationEvent.requestPermission();
+      if(res!=='granted')return false;
+    }
+  }catch(e){return false;}
+  window.addEventListener('deviceorientation',onDeviceOrientation,true);
+  v360.gyroOn=true;
+  v360.needZero=true;
+  if(requestedIOS||v360.gyroHasData)$('v360-gyro').setAttribute('aria-pressed','true');
+  if(explicit&&!requestedIOS){
+    setTimeout(()=>{
+      if(v360.gyroOn&&!v360.gyroHasData){
+        $('v360-hint').textContent='No motion sensor detected — drag to look around';
+        $('v360-hint').classList.remove('fade');
+        setTimeout(()=>$('v360-hint').classList.add('fade'),3000);
+      }
+    },450);
+  }
+  return true;
+}
+
+function disableGyro(){
+  window.removeEventListener('deviceorientation',onDeviceOrientation,true);
+  v360.gyroOn=false;
+  v360.gyroHasData=false;
+  $('v360-gyro').setAttribute('aria-pressed','false');
+}
+
+function showHudTemporarily(){
+  $('v360-hud').classList.remove('dim');
+  clearTimeout(v360.hudTimer);
+  if(v360.vrSplit){
+    v360.hudTimer=setTimeout(()=>$('v360-hud').classList.add('dim'),3500);
+  }
+}
+
+function open360Viewer(){
+  if(!initWebGL()){st('WebGL is not available in this browser.');return;}
+  v360.open=true;
+  v360.yaw=0;v360.pitch=0;v360.fovDeg=82;v360.needZero=true;
+  texDirty=true;
+  $('viewer360').classList.remove('hide');
+  $('v360-hint').textContent='Drag or tilt phone to look around';
+  $('v360-hint').classList.remove('fade');
+  setTimeout(()=>$('v360-hint').classList.add('fade'),4000);
+  showHudTemporarily();
+  syncPlayLabel();
+  resize360Viewer();
+  markDirty();
+  frame();
+  vid.play().catch(()=>{});
+}
+
+function close360Viewer(){
+  v360.open=false;
+  v360.vrSplit=false;
+  $('v360-vr').setAttribute('aria-pressed','false');
+  $('vr-split-line').classList.add('hide');
+  $('v360-hud').classList.remove('dim');
+  clearTimeout(v360.hudTimer);
+  disableGyro();
+  $('viewer360').classList.add('hide');
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  try{screen.orientation.unlock();}catch(e){}
+}
+
+$('view360').addEventListener('click',()=>{
+  // Request iOS motion permission directly inside the click gesture
+  let gyroPromise=null;
+  if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){
+    gyroPromise=enableGyro();
+  }else if(typeof DeviceOrientationEvent!=='undefined'){
+    enableGyro();
+  }
+  open360Viewer();
+  if(gyroPromise)gyroPromise.catch(()=>{});
+});
+
+$('v360-play').addEventListener('click',()=>{
+  vid.paused?vid.play().catch(()=>{}):vid.pause();
+  showHudTemporarily();
+});
+
+$('v360-vr').addEventListener('click',async()=>{
+  v360.vrSplit=!v360.vrSplit;
+  $('v360-vr').setAttribute('aria-pressed',String(v360.vrSplit));
+  $('vr-split-line').classList.toggle('hide',!v360.vrSplit);
+  if(v360.vrSplit){
+    try{await $('viewer360').requestFullscreen();}catch(e){}
+    try{await screen.orientation.lock('landscape');}catch(e){}
+    showHudTemporarily();
+  }else{
+    clearTimeout(v360.hudTimer);
+    $('v360-hud').classList.remove('dim');
+  }
+  render360Viewer();
+});
+
+$('v360-gyro').addEventListener('click',async()=>{
+  const active=$('v360-gyro').getAttribute('aria-pressed')==='true';
+  if(active){disableGyro();}
+  else{
+    const ok=await enableGyro(true);
+    if(!ok){
+      $('v360-hint').textContent='Motion sensors unavailable or denied';
+      $('v360-hint').classList.remove('fade');
+      setTimeout(()=>$('v360-hint').classList.add('fade'),3000);
+    }
+  }
+  showHudTemporarily();
+});
+
+$('v360-reset').addEventListener('click',()=>{
+  v360.yaw=0;v360.pitch=0;v360.fovDeg=82;v360.needZero=true;
+  showHudTemporarily();
+  render360Viewer();
+});
+
+$('v360-close').addEventListener('click',close360Viewer);
+
+// Drag-to-look + tap to toggle HUD in VR split mode + wheel zoom
+glcv.addEventListener('pointerdown',e=>{
+  v360.dragging=true;
+  v360.dragMoved=false;
+  v360.lastX=e.clientX;
+  v360.lastY=e.clientY;
+  try{glcv.setPointerCapture(e.pointerId);}catch(err){}
+});
+glcv.addEventListener('pointermove',e=>{
+  if(!v360.dragging)return;
+  const dx=e.clientX-v360.lastX,dy=e.clientY-v360.lastY;
+  v360.lastX=e.clientX;v360.lastY=e.clientY;
+  if(Math.abs(dx)>2||Math.abs(dy)>2)v360.dragMoved=true;
+  const scale=(v360.fovDeg*Math.PI/180)/Math.max(300,glcv.clientHeight);
+  v360.yaw+=dx*scale;
+  v360.pitch=Math.max(-1.48,Math.min(1.48,v360.pitch+dy*scale));
+  $('v360-hint').classList.add('fade');
+  render360Viewer();
+});
+const endDrag=e=>{
+  if(!v360.dragging)return;
+  v360.dragging=false;
+  if(!v360.dragMoved&&v360.vrSplit){
+    if($('v360-hud').classList.contains('dim'))showHudTemporarily();
+    else $('v360-hud').classList.add('dim');
+  }
+};
+glcv.addEventListener('pointerup',endDrag);
+glcv.addEventListener('pointercancel',endDrag);
+glcv.addEventListener('wheel',e=>{
+  if(!v360.open)return;
+  e.preventDefault();
+  v360.fovDeg=Math.max(45,Math.min(115,v360.fovDeg+Math.sign(e.deltaY)*5));
+  render360Viewer();
+},{passive:false});
+
+window.addEventListener('resize',resize360Viewer);
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&v360.open)close360Viewer();});
+}
+</script>
+</body>
+</html>
