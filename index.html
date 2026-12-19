@@ -141,6 +141,14 @@ details#hsbox{margin-top:14px;background:var(--soft);border-radius:14px;padding:
   <label id="blurwrap">Background blur <span>Softness of the world around the video</span><input type="range" id="blur360" min="0" max="100" value="40"></label>
   <label>Background brightness <span>0 = black</span><input type="range" id="ambBright" min="0" max="100" value="85"></label>
   <label>Edge blend <span>Soften the video's border into the world</span><input type="range" id="feather" min="0" max="100" value="35"></label>
+  <label>Person in the video <span>Finds the person, keeps them sharp and stops the world from smearing them</span>
+    <select id="person360">
+      <option value="off">Off</option>
+      <option value="keep">Keep the person sharp</option>
+      <option value="only">Only the person, inside the world</option>
+    </select>
+  </label>
+  <p id="person-status" class="hs-help" role="status"></p>
   <label>Output size
     <select id="res360">
       <option value="2048x1024" selected>2048 × 1024 (Phone / fast)</option>
@@ -242,7 +250,9 @@ function sceneCanvas(name){
   return scenes[name]=c;
 }
 // stretch the video's outer pixels outwards so the scene continues around you
+let wsrc=null; // what the world is built from: the video, or the video with the person removed
 function buildExtend(vw,vh,dx,dy,dw,dh,W,H){
+  const vid=wsrc;
   const ew=ext1.width,eh=ext1.height,sx=ew/W,sy=eh/H;
   const x0=dx*sx,y0=dy*sy,w0=dw*sx,h0=dh*sy,e=Math.max(2,vw*0.01);
   e1ctx.clearRect(0,0,ew,eh);
@@ -273,7 +283,7 @@ function updateAutoWorld(dy,dh){
   const now=performance.now();
   if(now-world.t<400&&world.sky)return;
   world.t=now;
-  sctx.drawImage(vid,0,0,32,18);
+  sctx.drawImage(wsrc,0,0,32,18);
   let d;try{d=sctx.getImageData(0,0,32,18).data;}catch(e){return;}
   const row=r=>{let a=[0,0,0];for(let x=0;x<32;x++){const i=(r*32+x)*4;a[0]+=d[i];a[1]+=d[i+1];a[2]+=d[i+2];}return a.map(v=>v/32);};
   const rows=[...Array(18)].map((_,r)=>row(r));
@@ -318,14 +328,14 @@ function paintWorld(dy,dh){
 
 // A normal photo or phone panorama becomes a full 360 world: the photo sits in front at a natural size,
 // and the back, ceiling and floor are filled from its own mirrored, blurred edges. A 2:1 photo is used as is.
-function photoToWorld(im){
+function photoToWorld(im,hz=.5,vdeg=80){  // hz: the row of the photo (0 top, 1 bottom) that is at eye level
   const W=2048,H=1024,mk=(w,h)=>{const c=document.createElement('canvas');c.width=Math.max(1,w);c.height=Math.max(1,h);return c;};
   const c=mk(W,H),g=c.getContext('2d'),iw=im.naturalWidth,ih=im.naturalHeight,ar=iw/ih;
   if(Math.abs(ar-2)<.06){g.drawImage(im,0,0,W,H);return c;}
-  let dpp=ar>2?80/ih:75/Math.max(iw,ih);            // degrees of view per photo pixel
+  let dpp=ar>2?vdeg/ih:75/Math.max(iw,ih);            // degrees of view per photo pixel
   if(iw*dpp>350)dpp=350/iw;
   if(ih*dpp>170)dpp=170/ih;
-  const pw=Math.round(iw*dpp/360*W),ph=Math.round(ih*dpp/180*H),px=(W-pw)>>1,py=(H-ph)>>1,gw=W-pw;
+  const pw=Math.round(iw*dpp/360*W),ph=Math.round(ih*dpp/180*H),px=(W-pw)>>1,py=Math.max(0,Math.min(H-ph,Math.round(H/2-ph*hz))),gw=W-pw;
   // one ring around you: photo + the gap behind you, filled with mirrored copies of both edges, cross-faded
   const s=mk(W,ph),sg=s.getContext('2d');
   sg.drawImage(im,px,0,pw,ph);
@@ -343,9 +353,9 @@ function photoToWorld(im){
   g.drawImage(s,0,0,W,Math.max(2,ph*.04),0,0,W,py+1);
   g.drawImage(s,0,ph-Math.max(2,ph*.04),W,Math.max(2,ph*.04),0,py+ph-1,W,H-py-ph+1);
   // soft blur of everything (downscale and back up works on every phone browser)
-  const sm=mk(160,80),smg=sm.getContext('2d');smg.imageSmoothingQuality='high';
+  const sm=mk(256,128),smg=sm.getContext('2d');smg.imageSmoothingQuality='high';
   const md=mk(512,256),mdg=md.getContext('2d');mdg.imageSmoothingQuality='high';
-  mdg.drawImage(c,0,0,512,256);smg.drawImage(md,0,0,160,80);
+  mdg.drawImage(c,0,0,512,256);smg.drawImage(md,0,0,256,128);
   g.imageSmoothingQuality='high';g.drawImage(sm,0,0,W,H);
   // calm, even colour near straight up and straight down
   const avg=(y,h)=>{const t=mk(1,1),tg=t.getContext('2d',{willReadFrequently:true});tg.drawImage(c,0,y,W,h,0,0,1,1);const d=tg.getImageData(0,0,1,1).data;return d[0]+','+d[1]+','+d[2];};
@@ -529,11 +539,84 @@ function ensureFeatherMask(fw,fh,feather){
   mctx.globalCompositeOperation='source-over';
 }
 
+// --- Person in the video: MediaPipe selfie segmentation, runs on the phone, loaded only when turned on ---
+const MPV='0.10.14',MPB=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MPV}`;
+const mkc=()=>{const c=document.createElement('canvas');return [c,c.getContext('2d',{willReadFrequently:true})];};
+const [segIn,siCtx]=mkc(),[pMask,pmCtx]=mkc(),[cleanCv,clCtx]=mkc(),[personCv,pcCtx]=mkc(),[fillCv,fiCtx]=mkc();
+const pyr=[];
+const person={seg:null,loading:false,ready:false,prev:null,img:null,at:-1};
+const pSt=t=>$('person-status').textContent=t;
+const personOn=()=>mode==='360'&&$('person360').value!=='off'&&person.ready;
+async function loadPerson(){
+  if(person.seg||person.loading)return;
+  person.loading=true;pSt('Loading person detection…');
+  try{
+    const mp=await import(MPB+'/vision_bundle.mjs');
+    const fs=await mp.FilesetResolver.forVisionTasks(MPB+'/wasm');
+    const opt=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite',delegate:d},runningMode:'VIDEO',outputConfidenceMasks:true,outputCategoryMask:false});
+    try{person.seg=await mp.ImageSegmenter.createFromOptions(fs,opt('GPU'));}
+    catch(e){person.seg=await mp.ImageSegmenter.createFromOptions(fs,opt('CPU'));}
+    person.ready=true;pSt('Person detection is on.');
+  }catch(e){
+    pSt('Could not load person detection. It needs an internet connection the first time.');
+    $('person360').value='off';
+  }finally{person.loading=false;markDirty();frame();}
+}
+function updatePerson(){
+  const vw=vid.videoWidth,vh=vid.videoHeight;
+  if(!vw||!person.seg)return false;
+  if(person.at===vid.currentTime&&person.img&&!dirty)return true;
+  const sw=256,sh=Math.max(8,Math.round(256*vh/vw));
+  if(segIn.width!==sw||segIn.height!==sh){segIn.width=sw;segIn.height=sh;}
+  siCtx.drawImage(vid,0,0,sw,sh);
+  let ok=false;
+  try{
+    person.seg.segmentForVideo(segIn,performance.now(),r=>{
+      const m=r.confidenceMasks&&r.confidenceMasks[0];if(!m)return;
+      const mw=m.width,mh=m.height,conf=m.getAsFloat32Array(),n=mw*mh;
+      if(pMask.width!==mw||pMask.height!==mh||!person.img){pMask.width=mw;pMask.height=mh;person.img=pmCtx.createImageData(mw,mh);person.prev=new Float32Array(n);person.img.data.fill(255);}
+      const d=person.img.data,pv=person.prev;
+      for(let i=0;i<n;i++){
+        const c=pv[i]=pv[i]*.3+conf[i]*.7;               // a little smoothing so the edge does not flicker
+        d[i*4+3]=Math.max(0,Math.min(1,(c-.3)/.35))*255;
+      }
+      pmCtx.putImageData(person.img,0,0);ok=true;
+    });
+  }catch(e){return false;}
+  if(!ok)return !!person.img;
+  person.at=vid.currentTime;
+  makeClean(sw,sh);
+  return true;
+}
+// The frame without the person: cut them out, then fill the hole from the colours around it
+// (each smaller copy averages only the visible pixels; drawing them back coarse-to-fine fills the hole).
+function makeClean(sw,sh){
+  if(cleanCv.width!==sw||cleanCv.height!==sh){cleanCv.width=fillCv.width=sw;cleanCv.height=fillCv.height=sh;pyr.length=0;}
+  clCtx.globalCompositeOperation='copy';clCtx.drawImage(segIn,0,0);
+  clCtx.globalCompositeOperation='destination-out';clCtx.drawImage(pMask,0,0,sw,sh);
+  clCtx.globalCompositeOperation='source-over';
+  let w=sw,h=sh,src=cleanCv,i=0;
+  while(w>3){
+    w=Math.max(2,w>>1);h=Math.max(2,h>>1);
+    if(!pyr[i]){const [c,g]=mkc();c.width=w;c.height=h;pyr[i]=[c,g];}
+    const [c,g]=pyr[i];g.clearRect(0,0,w,h);g.drawImage(src,0,0,w,h);src=c;i++;
+  }
+  fiCtx.clearRect(0,0,sw,sh);
+  for(let k=0;k<6;k++)fiCtx.drawImage(pyr[i-1][0],0,0,sw,sh);
+  for(let j=i-2;j>=0;j--)fiCtx.drawImage(pyr[j][0],0,0,sw,sh);
+  fiCtx.drawImage(cleanCv,0,0);
+  clCtx.globalCompositeOperation='copy';clCtx.drawImage(fillCv,0,0);clCtx.globalCompositeOperation='source-over';
+}
+$('person360').addEventListener('change',()=>{if($('person360').value!=='off')loadPerson();markDirty();frame();});
+
 function draw360(){
   const W=cv.width,H=cv.height;
   ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
   if(vid.readyState<2)return;
   const vw=vid.videoWidth||1280,vh=vid.videoHeight||720;
+  const pm=personOn()&&updatePerson();
+  wsrc=pm?cleanCv:vid;
+  const sw=pm?cleanCv.width:vw,shh=pm?cleanCv.height:vh;
 
   // Where the sharp video sits on the sphere
   const hfov=+$('fov').value;
@@ -555,7 +638,7 @@ function draw360(){
       updateAutoWorld(dy,dh);
       ctx.drawImage(autoCv,0,0,W,H);
       // blend the stretched video edges in close to the video so it melts into the world
-      buildExtend(vw,vh,dx,dy,dw,dh,W,H);
+      buildExtend(sw,shh,dx,dy,dw,dh,W,H);
       const mw=mixCv.width,mh=mixCv.height,sx=mw/W,sy=mh/H;
       mxctx.globalCompositeOperation='source-over';mxctx.clearRect(0,0,mw,mh);
       mxctx.drawImage(ext2,0,0,mw,mh);
@@ -567,7 +650,7 @@ function draw360(){
       mxctx.globalCompositeOperation='source-over';
       ctx.drawImage(mixCv,0,0,W,H);
     }else if(bg==='extend'){
-      buildExtend(vw,vh,dx,dy,dw,dh,W,H);
+      buildExtend(sw,shh,dx,dy,dw,dh,W,H);
       ctx.drawImage(ext2,0,0,W,H);
     }else if(bg==='own'&&bgVid&&bgVid.readyState>=2){
       ctx.drawImage(bgVid,0,0,W,H);
@@ -582,16 +665,16 @@ function draw360(){
     const aw=amb1.width,ah=amb1.height;
     a1ctx.imageSmoothingEnabled=true;
     // Center 50%: normal video [L -> R]
-    a1ctx.drawImage(vid,0,0,vw,vh,aw*0.25,0,aw*0.5,ah);
+    a1ctx.drawImage(wsrc,0,0,sw,shh,aw*0.25,0,aw*0.5,ah);
     // Left 25%: mirrored left half [M -> L] so u=0.25 matches L and u=0 is M
     a1ctx.save();
     a1ctx.translate(aw*0.25,0);a1ctx.scale(-1,1);
-    a1ctx.drawImage(vid,0,0,vw*0.5,vh,0,0,aw*0.25,ah);
+    a1ctx.drawImage(wsrc,0,0,sw*0.5,shh,0,0,aw*0.25,ah);
     a1ctx.restore();
     // Right 25%: mirrored right half [R -> M] so u=0.75 matches R and u=1 is M (zero back seam)
     a1ctx.save();
     a1ctx.translate(aw,0);a1ctx.scale(-1,1);
-    a1ctx.drawImage(vid,vw*0.5,0,vw*0.5,vh,0,0,aw*0.25,ah);
+    a1ctx.drawImage(wsrc,sw*0.5,0,sw*0.5,shh,0,0,aw*0.25,ah);
     a1ctx.restore();
 
     a2ctx.save();
@@ -626,8 +709,11 @@ function draw360(){
 
   // 2. Sharp video on the front of the sphere
   const feather=+$('feather').value;
+  const only=pm&&$('person360').value==='only';
 
-  if(feather<=0){
+  if(only){
+    // only the person, standing in the world
+  }else if(feather<=0){
     ctx.drawImage(vid,dx,dy,dw,dh);
   }else{
     const fw=Math.max(2,Math.round(dw)),fh=Math.max(2,Math.round(dh));
@@ -640,6 +726,15 @@ function draw360(){
     fctx.drawImage(maskCv,0,0);
     fctx.globalCompositeOperation='source-over';
     ctx.drawImage(fgCv,dx,dy,dw,dh);
+  }
+  // 3. The person on top, never faded by the edge blend
+  if(pm){
+    const fw=Math.max(2,Math.round(dw)),fh=Math.max(2,Math.round(dh));
+    if(personCv.width!==fw||personCv.height!==fh){personCv.width=fw;personCv.height=fh;}
+    pcCtx.globalCompositeOperation='copy';pcCtx.drawImage(vid,0,0,fw,fh);
+    pcCtx.globalCompositeOperation='destination-in';pcCtx.imageSmoothingQuality='high';pcCtx.drawImage(pMask,0,0,fw,fh);
+    pcCtx.globalCompositeOperation='source-over';
+    ctx.drawImage(personCv,dx,dy,dw,dh);
   }
 }
 
