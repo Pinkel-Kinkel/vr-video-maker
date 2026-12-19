@@ -136,7 +136,7 @@ details#hsbox{margin-top:14px;background:var(--soft);border-radius:14px;padding:
     <div class="row"><button type="button" id="ai-go" class="main">Generate the world</button></div>
     <div id="ai-status" role="status"></div>
   </div>
-  <label id="bgown" class="hide">Your background <span>A photo or video. A 360 photo (2:1) fits best.</span><input type="file" id="bgfile" accept="image/*,video/*"></label>
+  <label id="bgown" class="hide">Your background <span>A 360 photo, a normal photo or a phone panorama (it gets turned into a room around you), or a video.</span><input type="file" id="bgfile" accept="image/*,video/*"></label>
   <label><div>Video size <b class="val" id="fov-val">100°</b></div><span>How wide the video is around you (60°–180°)</span><input type="range" id="fov" min="60" max="180" value="100"></label>
   <label id="blurwrap">Background blur <span>Softness of the world around the video</span><input type="range" id="blur360" min="0" max="100" value="40"></label>
   <label>Background brightness <span>0 = black</span><input type="range" id="ambBright" min="0" max="100" value="85"></label>
@@ -316,6 +316,55 @@ function paintWorld(dy,dh){
   world.feat.forEach(([a,b,c,e])=>{g.fillStyle=css(shade(world.gnd,.75+c*.5),.35);const y=hy+(H-hy)*(.1+b*.85);g.beginPath();g.ellipse(a*W,y,(14+e*40)*(1+b),(3+c*5)*(1+b),0,0,7);g.fill();});
 }
 
+// A normal photo or phone panorama becomes a full 360 world: the photo sits in front at a natural size,
+// and the back, ceiling and floor are filled from its own mirrored, blurred edges. A 2:1 photo is used as is.
+function photoToWorld(im){
+  const W=2048,H=1024,mk=(w,h)=>{const c=document.createElement('canvas');c.width=Math.max(1,w);c.height=Math.max(1,h);return c;};
+  const c=mk(W,H),g=c.getContext('2d'),iw=im.naturalWidth,ih=im.naturalHeight,ar=iw/ih;
+  if(Math.abs(ar-2)<.06){g.drawImage(im,0,0,W,H);return c;}
+  let dpp=ar>2?80/ih:75/Math.max(iw,ih);            // degrees of view per photo pixel
+  if(iw*dpp>350)dpp=350/iw;
+  if(ih*dpp>170)dpp=170/ih;
+  const pw=Math.round(iw*dpp/360*W),ph=Math.round(ih*dpp/180*H),px=(W-pw)>>1,py=(H-ph)>>1,gw=W-pw;
+  // one ring around you: photo + the gap behind you, filled with mirrored copies of both edges, cross-faded
+  const s=mk(W,ph),sg=s.getContext('2d');
+  sg.drawImage(im,px,0,pw,ph);
+  if(gw>0){
+    const tile=(ctx,x,flip)=>{ctx.save();ctx.translate(x+(flip?pw:0),0);ctx.scale(flip?-1:1,1);ctx.drawImage(im,0,0,pw,ph);ctx.restore();};
+    const A=mk(gw,ph),ag=A.getContext('2d'),B=mk(gw,ph),bg=B.getContext('2d');
+    for(let k=0;k*pw<gw;k++){tile(ag,k*pw,k%2===0);tile(bg,gw-(k+1)*pw,k%2===0);}
+    const l=bg.createLinearGradient(0,0,gw,0);l.addColorStop(0,'rgba(0,0,0,0)');l.addColorStop(1,'#000');
+    bg.globalCompositeOperation='destination-in';bg.fillStyle=l;bg.fillRect(0,0,gw,ph);
+    ag.drawImage(B,0,0);
+    sg.drawImage(A,px+pw,0);sg.drawImage(A,px+pw-W,0);
+  }
+  // ceiling and floor: stretch the ring's top and bottom rows outward
+  g.drawImage(s,0,py-0,W,ph);
+  g.drawImage(s,0,0,W,Math.max(2,ph*.04),0,0,W,py+1);
+  g.drawImage(s,0,ph-Math.max(2,ph*.04),W,Math.max(2,ph*.04),0,py+ph-1,W,H-py-ph+1);
+  // soft blur of everything (downscale and back up works on every phone browser)
+  const sm=mk(160,80),smg=sm.getContext('2d');smg.imageSmoothingQuality='high';
+  const md=mk(512,256),mdg=md.getContext('2d');mdg.imageSmoothingQuality='high';
+  mdg.drawImage(c,0,0,512,256);smg.drawImage(md,0,0,160,80);
+  g.imageSmoothingQuality='high';g.drawImage(sm,0,0,W,H);
+  // calm, even colour near straight up and straight down
+  const avg=(y,h)=>{const t=mk(1,1),tg=t.getContext('2d',{willReadFrequently:true});tg.drawImage(c,0,y,W,h,0,0,1,1);const d=tg.getImageData(0,0,1,1).data;return d[0]+','+d[1]+','+d[2];};
+  const top=avg(0,H*.08),bot=avg(H*.92,H*.08);
+  let l=g.createLinearGradient(0,0,0,py);l.addColorStop(0,'rgb('+top+')');l.addColorStop(.25,'rgba('+top+',.85)');l.addColorStop(1,'rgba('+top+',0)');
+  g.fillStyle=l;g.fillRect(0,0,W,py);
+  l=g.createLinearGradient(0,py+ph,0,H);l.addColorStop(0,'rgba('+bot+',0)');l.addColorStop(.75,'rgba('+bot+',.85)');l.addColorStop(1,'rgb('+bot+')');
+  g.fillStyle=l;g.fillRect(0,py+ph,W,H-py-ph);
+  // the sharp photo on top, with soft edges so it melts into the rest
+  const p=mk(pw,ph),pg=p.getContext('2d');pg.drawImage(im,0,0,pw,ph);pg.globalCompositeOperation='destination-in';
+  const fx=Math.max(8,pw*.05),fy=Math.max(8,ph*.08);
+  l=pg.createLinearGradient(0,0,pw,0);l.addColorStop(0,'rgba(0,0,0,0)');l.addColorStop(fx/pw,'#000');l.addColorStop(1-fx/pw,'#000');l.addColorStop(1,'rgba(0,0,0,0)');
+  pg.fillStyle=l;pg.fillRect(0,0,pw,ph);
+  l=pg.createLinearGradient(0,0,0,ph);l.addColorStop(0,'rgba(0,0,0,0)');l.addColorStop(fy/ph,'#000');l.addColorStop(1-fy/ph,'#000');l.addColorStop(1,'rgba(0,0,0,0)');
+  pg.fillStyle=l;pg.fillRect(0,0,pw,ph);
+  g.drawImage(p,px,py);
+  return c;
+}
+
 function useOwnBackground(f){
   if(bgVid){bgVid.pause();bgVid.removeAttribute('src');}
   if(bgUrl)URL.revokeObjectURL(bgUrl);
@@ -325,7 +374,7 @@ function useOwnBackground(f){
     bgVid.play().catch(()=>{});delete scenes.own;
   }else{
     bgVid=null;const im=new Image();
-    im.onload=()=>{const c=document.createElement('canvas');c.width=2048;c.height=1024;c.getContext('2d').drawImage(im,0,0,2048,1024);scenes.own=c;markDirty();};
+    im.onload=()=>{scenes.own=photoToWorld(im);markDirty();};
     im.src=bgUrl;
   }
   markDirty();
