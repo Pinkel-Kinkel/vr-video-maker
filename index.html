@@ -357,6 +357,21 @@ function photoToWorld(im,hz=.5,vdeg=80){  // hz: the row of the photo (0 top, 1 
   const md=mk(512,256),mdg=md.getContext('2d');mdg.imageSmoothingQuality='high';
   mdg.drawImage(c,0,0,512,256);smg.drawImage(md,0,0,256,128);
   g.imageSmoothingQuality='high';g.drawImage(sm,0,0,W,H);
+  // far from the photo: a much softer fill, so stretched rows and mirrored copies don't show as streaks or ghosts
+  const tiny=mk(48,24),tg=tiny.getContext('2d');tg.imageSmoothingQuality='high';tg.drawImage(sm,0,0,48,24);
+  const soft=mk(192,96),sg2=soft.getContext('2d');sg2.imageSmoothingQuality='high';sg2.drawImage(tiny,0,0,192,96);
+  const far=mk(W,H),fg=far.getContext('2d');fg.imageSmoothingQuality='high';fg.drawImage(soft,0,0,W,H);
+  fg.globalCompositeOperation='destination-in';
+  const M=mk(W,H),mg=M.getContext('2d'),R=Math.round(H*.16);
+  let q=mg.createLinearGradient(0,py-R,0,py);q.addColorStop(0,'#000');q.addColorStop(1,'rgba(0,0,0,0)');mg.fillStyle=q;mg.fillRect(0,0,W,py);
+  q=mg.createLinearGradient(0,py+ph,0,py+ph+R);q.addColorStop(0,'rgba(0,0,0,0)');q.addColorStop(1,'#000');mg.fillStyle=q;mg.fillRect(0,py+ph,W,H-py-ph);
+  if(gw>0){
+    const r=Math.min(R,gw/2);
+    q=mg.createLinearGradient(px+pw,0,px+pw+r,0);q.addColorStop(0,'rgba(0,0,0,0)');q.addColorStop(1,'#000');mg.fillStyle=q;mg.fillRect(px+pw,0,W-px-pw,H);
+    q=mg.createLinearGradient(px-r,0,px,0);q.addColorStop(0,'#000');q.addColorStop(1,'rgba(0,0,0,0)');mg.fillStyle=q;mg.fillRect(0,0,px,H);
+  }
+  fg.drawImage(M,0,0);
+  g.drawImage(far,0,0);
   // calm, even colour near straight up and straight down
   const avg=(y,h)=>{const t=mk(1,1),tg=t.getContext('2d',{willReadFrequently:true});tg.drawImage(c,0,y,W,h,0,0,1,1);const d=tg.getImageData(0,0,1,1).data;return d[0]+','+d[1]+','+d[2];};
   const top=avg(0,H*.08),bot=avg(H*.92,H*.08);
@@ -541,10 +556,10 @@ function ensureFeatherMask(fw,fh,feather){
 
 // --- Person in the video: MediaPipe selfie segmentation, runs on the phone, loaded only when turned on ---
 const MPV='0.10.14',MPB=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MPV}`;
-const mkc=()=>{const c=document.createElement('canvas');return [c,c.getContext('2d',{willReadFrequently:true})];};
+const mkc=()=>{const c=document.createElement('canvas');return [c,c.getContext('2d')];};
 const [segIn,siCtx]=mkc(),[pMask,pmCtx]=mkc(),[cleanCv,clCtx]=mkc(),[personCv,pcCtx]=mkc(),[fillCv,fiCtx]=mkc();
 const pyr=[];
-const person={seg:null,loading:false,ready:false,prev:null,img:null,at:-1};
+const person={seg:null,loading:false,ready:false,prev:null,img:null,at:-1,t:0,gap:80};
 const pSt=t=>$('person-status').textContent=t;
 const personOn=()=>mode==='360'&&$('person360').value!=='off'&&person.ready;
 async function loadPerson(){
@@ -566,12 +581,15 @@ function updatePerson(){
   const vw=vid.videoWidth,vh=vid.videoHeight;
   if(!vw||!person.seg)return false;
   if(person.at===vid.currentTime&&person.img&&!dirty)return true;
+  const now=performance.now();
+  if(person.img&&now-person.t<person.gap)return true;   // reuse the last outline between detections
+  person.t=now;
   const sw=256,sh=Math.max(8,Math.round(256*vh/vw));
   if(segIn.width!==sw||segIn.height!==sh){segIn.width=sw;segIn.height=sh;}
   siCtx.drawImage(vid,0,0,sw,sh);
   let ok=false;
   try{
-    person.seg.segmentForVideo(segIn,performance.now(),r=>{
+    person.seg.segmentForVideo(segIn,now,r=>{
       const m=r.confidenceMasks&&r.confidenceMasks[0];if(!m)return;
       const mw=m.width,mh=m.height,conf=m.getAsFloat32Array(),n=mw*mh;
       if(pMask.width!==mw||pMask.height!==mh||!person.img){pMask.width=mw;pMask.height=mh;person.img=pmCtx.createImageData(mw,mh);person.prev=new Float32Array(n);person.img.data.fill(255);}
@@ -586,6 +604,8 @@ function updatePerson(){
   if(!ok)return !!person.img;
   person.at=vid.currentTime;
   makeClean(sw,sh);
+  // slower phones detect less often, so detection never takes more than about a fifth of the time
+  person.gap=Math.min(400,Math.max(80,(performance.now()-now)*5));
   return true;
 }
 // The frame without the person: cut them out, then fill the hole from the colours around it
